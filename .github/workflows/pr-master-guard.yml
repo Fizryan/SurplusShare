@@ -1,0 +1,98 @@
+name: PR Guard - Master Promotion Gate
+
+on:
+  pull_request:
+    branches:
+      - master
+    types:
+      - opened
+      - synchronize
+      - reopened
+
+concurrency:
+  group: pr-master-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  checks: read
+  statuses: read
+  pull-requests: read
+
+jobs:
+  master_branch_gate:
+    name: Master Branch Gate (Only Passed Testing)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Verify source branch is 'testing' and passed Testing Gate
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const headRef = pr.head.ref;
+            const headRepo = pr.head.repo?.full_name;
+            const baseRepo = pr.base.repo?.full_name;
+            const headSha = pr.head.sha;
+
+            if (headRepo !== baseRepo || headRef !== 'testing') {
+              core.setFailed(
+                `Blocked: PR ke 'master' hanya diizinkan dari branch 'testing' di repository ini ` +
+                `(ditemukan: '${headRef}' dari '${headRepo}'). ` +
+                `Silakan merge perubahan Anda ke branch 'testing' terlebih dahulu.`
+              );
+              return;
+            }
+
+            const requiredCheckName = 'Testing Gate (Format, Analyze & Test)';
+            const pollIntervalMs = 15000;
+            const maxWaitMs = 12 * 60 * 1000;
+            const missingGraceMs = 45000;
+            const startedAt = Date.now();
+
+            while (true) {
+              const { data } = await github.rest.checks.listForRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: headSha,
+                check_name: requiredCheckName,
+                per_page: 100,
+              });
+
+              const sorted = [...data.check_runs].sort((a, b) => b.id - a.id);
+              const latest = sorted[0];
+
+              if (latest && latest.status === 'completed') {
+                if (latest.conclusion === 'success') {
+                  core.info(
+                    `Approved: Branch 'testing' (${headSha.slice(0, 7)}) telah lulus '${requiredCheckName}'.`
+                  );
+                  return;
+                }
+                core.setFailed(
+                  `Blocked: Commit ${headSha.slice(0, 7)} di branch 'testing' gagal pada ` +
+                  `'${requiredCheckName}' (conclusion=${latest.conclusion}).`
+                );
+                return;
+              }
+
+              const elapsed = Date.now() - startedAt;
+              if (!latest && elapsed >= missingGraceMs) {
+                core.setFailed(
+                  `Blocked: Commit ${headSha.slice(0, 7)} di branch 'testing' belum memiliki ` +
+                  `check run '${requiredCheckName}'. Pastikan workflow testing sudah berjalan.`
+                );
+                return;
+              }
+              if (elapsed >= maxWaitMs) {
+                core.setFailed(
+                  `Blocked: Waktu tunggu '${requiredCheckName}' habis (status=${latest?.status ?? 'missing'}).`
+                );
+                return;
+              }
+
+              core.info(
+                `Menunggu '${requiredCheckName}' selesai (status=${latest?.status ?? 'pending'})...`
+              );
+              await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+            }

@@ -3,6 +3,8 @@ abstract final class ApiEndpoints {
   static const logout = '/auth/logout';
 
   static const listings = '/listings';
+  static const uploadListingPhoto = '/listings/photos';
+  static String listingById(String id) => '/listings/$id';
   static String convertListingToDonation(String id) =>
       '/listings/$id/convert-donation';
   static String claimListingStock(String id) => '/listings/$id/claim';
@@ -18,6 +20,10 @@ abstract final class ApiEndpoints {
   static String acceptDistribution(String id) => '/distributions/$id/accept';
   static String pickupDistribution(String id) => '/distributions/$id/pickup';
   static String deliverDistribution(String id) => '/distributions/$id/deliver';
+  static String selfPickupDistribution(String id) =>
+      '/distributions/$id/self-pickup';
+  static String completeSelfPickupDistribution(String id) =>
+      '/distributions/$id/complete-self-pickup';
   static String cancelDistribution(String id) => '/distributions/$id/cancel';
 
   static const myKyc = '/kyc/me';
@@ -39,4 +45,7 @@ abstract final class ApiEndpoints {
   static String cancelReservation(String id) => '/reservations/$id/cancel';
   static String validateReservationPin(String id) =>
       '/reservations/$id/validate-pin';
+
+  static const feedback = '/feedback';
+  static const devicePushToken = '/notifications/device-token';
 }

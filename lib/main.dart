@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter_native_splash/flutter_native_splash.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
@@ -10,7 +11,8 @@ import 'package:surplus_share/core/config/logger_config.dart';
 import 'package:surplus_share/core/utils/constants/box_strings.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  final widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
+  FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
 
   if (!kDebugMode) {
     const ApiConfig.fromEnvironment().validate();
@@ -27,6 +29,7 @@ Future<void> main() async {
       Hive.openBox<dynamic>(HiveBoxes.settingsBox),
       Hive.openBox<dynamic>(HiveBoxes.cacheBox),
     ]);
+    FlutterNativeSplash.remove();
 
     runApp(
       ProviderScope(
@@ -35,6 +38,7 @@ Future<void> main() async {
       ),
     );
   } on Object catch (e, stack) {
+    FlutterNativeSplash.remove();
     logger.e(
       '[${e.runtimeType}]: Gagal inisiasi database Hive saat startup.',
       error: e,

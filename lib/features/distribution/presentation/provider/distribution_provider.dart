@@ -184,6 +184,55 @@ class DistributionNotifier extends Notifier<DistributionState> {
     );
   }
 
+  Future<bool> claimSelfPickup(String taskId) async {
+    final claims = ref.read(currentClaimsProvider);
+    final userId = claims?.subject;
+    if (claims == null ||
+        userId == null ||
+        (claims.role != AppRole.verifiedRecipient &&
+            claims.role != AppRole.admin)) {
+      state = state.copyWith(
+        failure: const DistributionPermissionDeniedFailure(
+          'Hanya penerima donasi terverifikasi yang dapat mengambil langsung.',
+        ),
+      );
+      return false;
+    }
+
+    return await _runUpdate(
+      () => ref
+          .read(distributionRepositoryProvider)
+          .claimSelfPickup(
+            taskId: taskId,
+            recipientId: userId,
+            recipientName: claims.displayName ?? 'Penerima Terverifikasi',
+          ),
+    );
+  }
+
+  Future<bool> completeSelfPickup({
+    required String taskId,
+    required String pin,
+  }) async {
+    final claims = ref.read(currentClaimsProvider);
+    final userId = claims?.subject;
+    if (claims == null ||
+        userId == null ||
+        (claims.role != AppRole.verifiedRecipient &&
+            claims.role != AppRole.admin)) {
+      state = state.copyWith(
+        failure: const DistributionPermissionDeniedFailure(),
+      );
+      return false;
+    }
+
+    return await _runUpdate(
+      () => ref
+          .read(distributionRepositoryProvider)
+          .completeSelfPickup(taskId: taskId, recipientId: userId, pin: pin),
+    );
+  }
+
   Future<bool> cancelTask(String taskId) async {
     final claims = ref.read(currentClaimsProvider);
     final target = _findById(taskId);

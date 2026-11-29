@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_map/flutter_map.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/config/app_map_config.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
+import 'package:surplus_share/core/utils/external_map_launcher.dart';
 import 'package:surplus_share/features/distribution/domain/models/distribution_task.dart';
 import 'package:surplus_share/features/location/domain/models/geo_point.dart';
 
@@ -149,6 +152,18 @@ class DistributionRouteMapSheet extends StatelessWidget {
             style: textTheme.labelMedium?.copyWith(
               color: colorScheme.onSurfaceVariant,
             ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          FilledButton.icon(
+            key: const Key('distribution_open_google_maps_button'),
+            onPressed: () => unawaited(
+              ExternalMapLauncher.openDirections(
+                origin: task.storeLocation,
+                destination: task.recipientLocation,
+              ),
+            ),
+            icon: const Icon(Icons.directions_rounded, size: 18),
+            label: const Text('Buka Rute di Google Maps'),
           ),
         ],
       ),

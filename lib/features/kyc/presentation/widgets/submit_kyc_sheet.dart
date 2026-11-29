@@ -147,7 +147,7 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
     final isBusy = isLoading || _uploadingPrimary || _uploadingIdCard;
 
     return AppBottomSheetScaffold(
-      title: 'Verifikasi Penerima Donasi (KYC)',
+      title: 'Verifikasi Lembaga & Penerima Donasi',
       child: Form(
         key: _formKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
@@ -302,7 +302,7 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
             const SizedBox(height: AppSpacing.lg),
             AuthSubmitButton(
               key: const Key('kyc_submit_button'),
-              label: 'Kirim Pengajuan KYC',
+              label: 'Kirim Pengajuan Verifikasi',
               isLoading: isLoading,
               onPressed: _submit,
             ),

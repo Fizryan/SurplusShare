@@ -8,6 +8,7 @@ import 'package:surplus_share/core/permission/permission.dart';
 import 'package:surplus_share/core/permission/permission_gate.dart';
 import 'package:surplus_share/core/permission/permission_provider.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
+import 'package:surplus_share/core/shared/widgets/app_brand_logo.dart';
 import 'package:surplus_share/core/shared/widgets/app_empty_state.dart';
 import 'package:surplus_share/core/shared/widgets/app_error_banner.dart';
 import 'package:surplus_share/core/shared/widgets/app_skeleton_card.dart';
@@ -22,6 +23,8 @@ import 'package:surplus_share/features/listing/presentation/widgets/food_safety_
 import 'package:surplus_share/features/listing/presentation/widgets/listing_card.dart';
 import 'package:surplus_share/features/reservation/presentation/helpers/reservation_action_helper.dart';
 
+enum _FeedSort { newest, endingSoon, cheapest, biggestDiscount }
+
 class FeedScreen extends ConsumerStatefulWidget {
   const new({super.key});
 
@@ -31,10 +34,15 @@ class FeedScreen extends ConsumerStatefulWidget {
 
 class _FeedScreenState extends ConsumerState<FeedScreen> {
   final _scrollController = ScrollController();
+  final _searchController = TextEditingController();
+  bool _showSearch = false;
+  String _searchQuery = '';
+  _FeedSort _sort = _FeedSort.newest;
 
   @override
   void dispose() {
     _scrollController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -55,11 +63,24 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       if (ref.read(listingChannelFilterProvider) != null) {
         ref.read(listingChannelFilterProvider.notifier).filter = null;
       }
+      if (_showSearch || _searchQuery.isNotEmpty || _sort != _FeedSort.newest) {
+        _searchController.clear();
+        setState(() {
+          _showSearch = false;
+          _searchQuery = '';
+          _sort = _FeedSort.newest;
+        });
+      }
     });
 
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final listings = ref.watch(activeVisibleListingsProvider);
+    final rawListings = ref.watch(activeVisibleListingsProvider);
+    final listings = _filterAndSort(
+      rawListings,
+      query: _searchQuery,
+      sort: _sort,
+    );
     final isLoading = ref.watch(
       listingNotifierProvider.select((state) => state.isLoading),
     );
@@ -79,9 +100,32 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     return Scaffold(
       backgroundColor: colorScheme.surface,
       appBar: AppBar(
-        title: const Text('Surplus Share'),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppBrandLogo(size: 28),
+            SizedBox(width: AppSpacing.sm),
+            Text('Surplus Share'),
+          ],
+        ),
         centerTitle: false,
         actions: [
+          IconButton(
+            key: const Key('feed_search_toggle_button'),
+            tooltip: _showSearch ? 'Tutup pencarian' : 'Cari stok makanan',
+            onPressed: () {
+              setState(() {
+                _showSearch = !_showSearch;
+                if (!_showSearch) {
+                  _searchController.clear();
+                  _searchQuery = '';
+                }
+              });
+            },
+            icon: Icon(
+              _showSearch ? Icons.search_off_rounded : Icons.search_rounded,
+            ),
+          ),
           IconButton(
             key: const Key('feed_safety_filter_button'),
             tooltip: 'Filter Halal & Alergen',
@@ -154,6 +198,72 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                       ref.read(listingChannelFilterProvider.notifier).filter =
                           selected.first;
                     },
+                  ),
+                ),
+              if (_showSearch)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.xs,
+                    AppSpacing.lg,
+                    0,
+                  ),
+                  child: TextField(
+                    key: const Key('feed_search_field'),
+                    controller: _searchController,
+                    autofocus: true,
+                    onChanged: (v) => setState(() => _searchQuery = v),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Cari nama paket, toko, atau alamat...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              tooltip: 'Bersihkan pencarian',
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
+              if (rawListings.length > 1 || isSafetyFilterActive)
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.xs,
+                    AppSpacing.lg,
+                    0,
+                  ),
+                  child: Row(
+                    children: [
+                      if (isSafetyFilterActive) ...[
+                        InputChip(
+                          key: const Key('feed_active_safety_chip'),
+                          avatar: const Icon(Icons.tune_rounded, size: 16),
+                          label: const Text('Filter Halal/Alergen Aktif'),
+                          onDeleted: () => ref
+                              .read(foodSafetyFilterProvider.notifier)
+                              .reset(),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                      ],
+                      if (rawListings.length > 1) ...[
+                        for (final option in _FeedSort.values) ...[
+                          ChoiceChip(
+                            key: Key('feed_sort_${option.name}'),
+                            label: Text(_sortLabel(option)),
+                            selected: _sort == option,
+                            onSelected: (_) => setState(() => _sort = option),
+                          ),
+                          const SizedBox(width: AppSpacing.xs),
+                        ],
+                      ],
+                    ],
                   ),
                 ),
               Expanded(
@@ -229,6 +339,17 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                                         ),
                                       )
                                     : null,
+                                onEdit: canManage
+                                    ? () => showAppBottomSheet<void>(
+                                        context: context,
+                                        builder: (_) => CreateListingSheet(
+                                          existingListing: item,
+                                        ),
+                                      )
+                                    : null,
+                                onDelete: canManage
+                                    ? () => _confirmAndDelete(context, item)
+                                    : null,
                                 onAction: canClaim
                                     ? () => showBookListingSheet(context, item)
                                     : null,
@@ -249,6 +370,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     final ok = await ref
         .read(listingNotifierProvider.notifier)
         .convertToDonation(item.id);
+    if (!mounted) return;
     final snack = ref.read(snackbarServiceProvider);
     if (ok) {
       snack.showSuccess('${item.title} dialihkan ke Donasi Gratis.');
@@ -257,4 +379,80 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       if (err != null) snack.showError(err.message);
     }
   }
+
+  Future<void> _confirmAndDelete(
+    BuildContext context,
+    SurplusListing item,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Hapus Stok Ini?'),
+        content: Text(
+          '"${item.title}" akan dihapus dari daftar stok aktif. Reservasi '
+          'yang sudah masuk tetap berlaku dan dapat diselesaikan dengan PIN.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final ok = await ref
+        .read(listingNotifierProvider.notifier)
+        .deleteListing(item.id);
+    if (!mounted) return;
+    final snack = ref.read(snackbarServiceProvider);
+    if (ok) {
+      snack.showInfo('Stok "${item.title}" dihapus.');
+    } else {
+      final err = ref.read(listingNotifierProvider).failure;
+      if (err != null) snack.showError(err.message);
+    }
+  }
 }
+
+List<SurplusListing> _filterAndSort(
+  List<SurplusListing> source, {
+  required String query,
+  required _FeedSort sort,
+}) {
+  final q = query.trim().toLowerCase();
+  final filtered = q.isEmpty
+      ? List<SurplusListing>.of(source)
+      : source
+            .where(
+              (item) =>
+                  item.title.toLowerCase().contains(q) ||
+                  item.partnerName.toLowerCase().contains(q) ||
+                  (item.address?.toLowerCase().contains(q) ?? false),
+            )
+            .toList();
+
+  switch (sort) {
+    case _FeedSort.newest:
+      break;
+    case _FeedSort.endingSoon:
+      filtered.sort((a, b) => a.pickupWindow.end.compareTo(b.pickupWindow.end));
+    case _FeedSort.cheapest:
+      filtered.sort((a, b) => a.discountedPrice.compareTo(b.discountedPrice));
+    case _FeedSort.biggestDiscount:
+      filtered.sort((a, b) => b.discountPercent.compareTo(a.discountPercent));
+  }
+  return filtered;
+}
+
+String _sortLabel(_FeedSort sort) => switch (sort) {
+  _FeedSort.newest => 'Terbaru',
+  _FeedSort.endingSoon => 'Segera Berakhir',
+  _FeedSort.cheapest => 'Termurah',
+  _FeedSort.biggestDiscount => 'Diskon Terbesar',
+};

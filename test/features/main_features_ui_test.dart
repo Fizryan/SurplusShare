@@ -92,6 +92,11 @@ ProviderContainer _makeContainer(DateTime now) {
       ),
       themeNotifierProvider.overrideWith(_StubThemeNotifier.new),
       snackbarServiceProvider.overrideWithValue(SnackbarService()),
+      pdfFileSaverProvider.overrideWithValue(
+        ({required fileName, required bytes}) async =>
+            '/mock/surplus_share_reports/$fileName',
+      ),
+      pdfFileOpenerProvider.overrideWithValue((filePath) async => true),
     ],
   );
 }
@@ -280,18 +285,28 @@ void main() {
         await tester.pump();
 
         expect(find.text('Food Saver Pemula'), findsOneWidget);
+        final exportBtn = find.byKey(const Key('impact_export_csr_button'));
+        expect(exportBtn, findsOneWidget);
         expect(
-          find.byKey(const Key('impact_export_csr_button')),
+          find.byKey(const Key('impact_csr_period_last7Days')),
           findsOneWidget,
         );
 
-        await tester.tap(find.byKey(const Key('impact_export_csr_button')));
+        await tester.ensureVisible(exportBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(exportBtn);
         await tester.pumpAndSettle();
 
         expect(
           container.read(csrReportNotifierProvider).lastPdfBytes,
           isNotNull,
         );
+        expect(
+          container.read(csrReportNotifierProvider).lastSavedPath,
+          contains('surplus_share_reports'),
+        );
+        expect(find.textContaining('Tersimpan di:'), findsNothing);
+        expect(find.byKey(const Key('impact_open_csr_button')), findsOneWidget);
       },
     );
 
@@ -406,5 +421,72 @@ void main() {
         expect(updated.remainingQuantity, donation.remainingQuantity - 10);
       },
     );
+
+    testWidgets(
+      'CreateListingSheet discount preset chip auto-fills price and shows '
+      'savings preview',
+      (tester) async {
+        final container = _makeContainer(now);
+        addTearDown(container.dispose);
+
+        await container
+            .read(authNotifierProvider.notifier)
+            .signInWithGoogle(
+              debugAccountId: DummyAuthAccounts.donorPartner.id,
+            );
+
+        await tester.pumpWidget(
+          _wrapScreen(container, const Scaffold(body: CreateListingSheet())),
+        );
+        await tester.pump();
+
+        await tester.enterText(
+          find.byKey(const Key('create_listing_orig_price')),
+          '60000',
+        );
+        await tester.pump();
+
+        final preset50 = find.byKey(
+          const Key('create_listing_discount_preset_50'),
+        );
+        await tester.ensureVisible(preset50);
+        await tester.tap(preset50);
+        await tester.pump();
+
+        final discField = tester.widget<TextFormField>(
+          find.byKey(const Key('create_listing_disc_price')),
+        );
+        expect(discField.controller?.text, '30000');
+        expect(find.textContaining('Diskon 50%'), findsOneWidget);
+      },
+    );
+
+    testWidgets('FeedScreen search bar filters listings by title/partner', (
+      tester,
+    ) async {
+      final container = _makeContainer(now);
+      addTearDown(container.dispose);
+
+      await container
+          .read(authNotifierProvider.notifier)
+          .signInWithGoogle(
+            debugAccountId: DummyAuthAccounts.verifiedRecipient.id,
+          );
+      await container.read(listingNotifierProvider.notifier).loadListings();
+
+      await tester.pumpWidget(_wrapScreen(container, const FeedScreen()));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('feed_search_toggle_button')));
+      await tester.pump();
+
+      await tester.enterText(
+        find.byKey(const Key('feed_search_field')),
+        'tidak-ada-menu-ini',
+      );
+      await tester.pump();
+
+      expect(find.text('Belum Ada Stok Tersedia'), findsOneWidget);
+    });
   });
 }

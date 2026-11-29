@@ -18,6 +18,10 @@ import 'package:surplus_share/features/distribution/domain/models/distribution_t
 import 'package:surplus_share/features/distribution/presentation/provider/distribution_provider.dart';
 import 'package:surplus_share/features/distribution/presentation/widgets/distribution_pin_sheet.dart';
 import 'package:surplus_share/features/distribution/presentation/widgets/distribution_task_card.dart';
+import 'package:surplus_share/features/feedback/domain/models/food_safety_feedback.dart';
+import 'package:surplus_share/features/feedback/presentation/provider/feedback_provider.dart';
+import 'package:surplus_share/features/feedback/presentation/widgets/submit_feedback_sheet.dart';
+import 'package:surplus_share/features/listing/presentation/provider/listing_provider.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation_status.dart';
 import 'package:surplus_share/features/reservation/domain/policy/reservation_policy.dart';
@@ -29,6 +33,8 @@ enum _ReservationView { incoming, mine, distribution }
 
 enum _VolunteerView { available, mine }
 
+enum _ActivityStatusFilter { all, active, history }
+
 class ReservationsScreen extends ConsumerStatefulWidget {
   const new({super.key});
 
@@ -38,12 +44,16 @@ class ReservationsScreen extends ConsumerStatefulWidget {
 
 class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
   final _scrollController = ScrollController();
+  final _searchController = TextEditingController();
+  String _searchQuery = '';
   _ReservationView _view = _ReservationView.incoming;
   _VolunteerView _volunteerView = _VolunteerView.available;
+  _ActivityStatusFilter _statusFilter = _ActivityStatusFilter.all;
 
   @override
   void dispose() {
     _scrollController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -75,6 +85,7 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
     final ok = await ref
         .read(reservationNotifierProvider.notifier)
         .confirmPayment(reservationId);
+    if (!mounted) return;
     final snack = ref.read(snackbarServiceProvider);
     if (ok) {
       snack.showSuccess('Pembayaran dikonfirmasi! PIN siap digunakan.');
@@ -109,6 +120,7 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
     final ok = await ref
         .read(reservationNotifierProvider.notifier)
         .cancelReservation(reservationId);
+    if (!mounted) return;
     final snack = ref.read(snackbarServiceProvider);
     if (ok) {
       snack.showInfo('Reservasi dibatalkan.');
@@ -125,6 +137,7 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
     String successMessage,
   ) async {
     final ok = await action();
+    if (!mounted) return;
     final snack = ref.read(snackbarServiceProvider);
     if (ok) {
       snack.showSuccess(successMessage);
@@ -159,7 +172,6 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
     final showDistribution =
         isVolunteer || activeView == _ReservationView.distribution;
 
-    final items = ref.watch(reservationNotifierProvider.select((s) => s.items));
     final isLoading = showDistribution
         ? ref.watch(distributionNotifierProvider.select((s) => s.isLoading))
         : ref.watch(reservationNotifierProvider.select((s) => s.isLoading));
@@ -170,16 +182,115 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
         : ref.watch(
             reservationNotifierProvider.select((s) => s.failure?.message),
           );
+    final feedbackItems = ref.watch(
+      feedbackNotifierProvider.select((s) => s.items),
+    );
+    final query = _searchQuery.trim().toLowerCase();
 
-    final allTasks = ref.watch(
-      distributionNotifierProvider.select((s) => s.tasks),
-    );
-    final visibleTasks = _filterTasks(
-      allTasks,
-      role: role,
-      userId: claims?.subject,
-      volunteerView: _volunteerView,
-    );
+    var visibleTasks = const <DistributionTask>[];
+    var visibleReservations = const <Reservation>[];
+    var partnerNameByListingId = const <String, String>{};
+    var totalForCurrentTab = 0;
+    var activeForCurrentTab = 0;
+
+    if (showDistribution) {
+      final allTasks = ref.watch(
+        distributionNotifierProvider.select((s) => s.tasks),
+      );
+      final roleTasks = _filterTasks(
+        allTasks,
+        role: role,
+        userId: claims?.subject,
+        volunteerView: _volunteerView,
+      );
+      totalForCurrentTab = roleTasks.length;
+      activeForCurrentTab = roleTasks
+          .where(
+            (t) =>
+                t.status == DistributionStatus.open ||
+                t.status == DistributionStatus.accepted ||
+                t.status == DistributionStatus.pickedUp,
+          )
+          .length;
+      final statusFilteredTasks = switch (_statusFilter) {
+        _ActivityStatusFilter.all => roleTasks,
+        _ActivityStatusFilter.active =>
+          roleTasks
+              .where(
+                (t) =>
+                    t.status == DistributionStatus.open ||
+                    t.status == DistributionStatus.accepted ||
+                    t.status == DistributionStatus.pickedUp,
+              )
+              .toList(growable: false),
+        _ActivityStatusFilter.history =>
+          roleTasks
+              .where(
+                (t) =>
+                    t.status == DistributionStatus.delivered ||
+                    t.status == DistributionStatus.cancelled,
+              )
+              .toList(growable: false),
+      };
+      visibleTasks = query.isEmpty
+          ? statusFilteredTasks
+          : statusFilteredTasks
+                .where(
+                  (t) =>
+                      t.orderCode.toLowerCase().contains(query) ||
+                      t.listingTitle.toLowerCase().contains(query) ||
+                      t.partnerName.toLowerCase().contains(query) ||
+                      t.recipientName.toLowerCase().contains(query),
+                )
+                .toList(growable: false);
+    } else {
+      final items = ref.watch(
+        reservationNotifierProvider.select((s) => s.items),
+      );
+      final listings = ref.watch(
+        listingNotifierProvider.select((s) => s.items),
+      );
+      partnerNameByListingId = {
+        for (final item in listings) item.id: item.partnerName,
+      };
+      final now = ref.read(clockProvider)();
+      totalForCurrentTab = items.length;
+      activeForCurrentTab = items.where((r) {
+        final st = r.effectiveStatus(now: now);
+        return st == ReservationStatus.pendingPayment ||
+            st == ReservationStatus.confirmed;
+      }).length;
+      final statusFilteredReservations = switch (_statusFilter) {
+        _ActivityStatusFilter.all => items,
+        _ActivityStatusFilter.active =>
+          items
+              .where((r) {
+                final st = r.effectiveStatus(now: now);
+                return st == ReservationStatus.pendingPayment ||
+                    st == ReservationStatus.confirmed;
+              })
+              .toList(growable: false),
+        _ActivityStatusFilter.history =>
+          items
+              .where((r) {
+                final st = r.effectiveStatus(now: now);
+                return st == ReservationStatus.completed ||
+                    st == ReservationStatus.cancelled ||
+                    st == ReservationStatus.expired;
+              })
+              .toList(growable: false),
+      };
+      visibleReservations = query.isEmpty
+          ? statusFilteredReservations
+          : statusFilteredReservations
+                .where(
+                  (r) =>
+                      r.orderCode.toLowerCase().contains(query) ||
+                      r.listingTitle.toLowerCase().contains(query),
+                )
+                .toList(growable: false);
+    }
+    final showSearchBar = totalForCurrentTab > 1 || query.isNotEmpty;
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
@@ -322,6 +433,81 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                     },
                   ),
                 ),
+              if (totalForCurrentTab > 0)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.xs,
+                    AppSpacing.lg,
+                    0,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: AppSpacing.xs,
+                      runSpacing: AppSpacing.xs,
+                      children: [
+                        ChoiceChip(
+                          key: const Key('reservations_filter_all'),
+                          label: const Text('Semua'),
+                          selected: _statusFilter == _ActivityStatusFilter.all,
+                          onSelected: (_) => setState(
+                            () => _statusFilter = _ActivityStatusFilter.all,
+                          ),
+                        ),
+                        ChoiceChip(
+                          key: const Key('reservations_filter_active'),
+                          label: Text('Aktif ($activeForCurrentTab)'),
+                          selected:
+                              _statusFilter == _ActivityStatusFilter.active,
+                          onSelected: (_) => setState(
+                            () => _statusFilter = _ActivityStatusFilter.active,
+                          ),
+                        ),
+                        ChoiceChip(
+                          key: const Key('reservations_filter_history'),
+                          label: const Text('Selesai'),
+                          selected:
+                              _statusFilter == _ActivityStatusFilter.history,
+                          onSelected: (_) => setState(
+                            () => _statusFilter = _ActivityStatusFilter.history,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (showSearchBar)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.xs,
+                    AppSpacing.lg,
+                    0,
+                  ),
+                  child: TextField(
+                    key: const Key('reservations_search_field'),
+                    controller: _searchController,
+                    onChanged: (v) => setState(() => _searchQuery = v),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: showDistribution
+                          ? 'Cari kode #DIST / nama paket / toko...'
+                          : 'Cari kode #SS / nama paket...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      suffixIcon: query.isNotEmpty
+                          ? IconButton(
+                              tooltip: 'Bersihkan pencarian',
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
               Expanded(
                 child: showDistribution
                     ? _buildDistributionBody(
@@ -329,17 +515,21 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                         isLoading: isLoading,
                         isVolunteer: isVolunteer,
                         isPartner: isPartner,
+                        role: role,
                         userId: claims?.subject,
                         permissions: permissions,
+                        feedbackItems: feedbackItems,
                       )
                     : _buildReservationsBody(
-                        items: items,
+                        items: visibleReservations,
                         isLoading: isLoading,
                         isPartner: isPartner,
                         activeView: activeView,
                         claimsUserId: claims?.subject,
                         role: role,
                         permissions: permissions,
+                        feedbackItems: feedbackItems,
+                        partnerNameByListingId: partnerNameByListingId,
                       ),
               ),
             ],
@@ -354,8 +544,10 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
     required bool isLoading,
     required bool isVolunteer,
     required bool isPartner,
+    required AppRole role,
     required String? userId,
     required Set<Permission> permissions,
+    required List<FoodSafetyFeedback> feedbackItems,
   }) {
     final canActAsVolunteer = permissions.contains(
       Permission.manageDistribution,
@@ -405,17 +597,43 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                       isPartner && userId != null && task.partnerId == userId;
                   final isRecipientOwner =
                       userId != null && task.recipientId == userId;
-                  final isAdmin =
-                      ref.read(currentClaimsProvider)?.role == AppRole.admin;
+                  final isAdmin = role == AppRole.admin;
+                  final hasRated =
+                      userId != null &&
+                      feedbackItems.any(
+                        (f) => f.targetId == task.id && f.authorId == userId,
+                      );
 
                   return DistributionTaskCard(
                     task: task,
                     isBusy: isLoading,
                     showPickupPin: isOwnerPartner || isAdmin,
                     showDeliveryPin: isRecipientOwner || isAdmin,
+                    hasRated: hasRated,
+                    onRate:
+                        isRecipientOwner &&
+                            task.status == DistributionStatus.delivered &&
+                            !hasRated
+                        ? () => showAppBottomSheet<void>(
+                            context: context,
+                            builder: (_) => SubmitFeedbackSheet(
+                              targetId: task.id,
+                              orderCode: task.orderCode,
+                              partnerId: task.partnerId,
+                              partnerName: task.partnerName,
+                              itemTitle: task.listingTitle,
+                            ),
+                          )
+                        : null,
                     onPinCopied: () => ref
                         .read(snackbarServiceProvider)
                         .showInfo('Kode PIN disalin.'),
+                    onOrderCodeCopied: () => ref
+                        .read(snackbarServiceProvider)
+                        .showInfo('Kode #${task.orderCode} disalin.'),
+                    onAddressCopied: (_) => ref
+                        .read(snackbarServiceProvider)
+                        .showInfo('Alamat disalin ke clipboard.'),
                     onAccept:
                         canActAsVolunteer &&
                             task.status == DistributionStatus.open
@@ -425,14 +643,40 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                             '${task.partnerName}.',
                           )
                         : null,
+                    onClaimSelfPickup:
+                        isRecipientOwner &&
+                            task.status == DistributionStatus.open
+                        ? () => _runDistributionAction(
+                            () => notifier.claimSelfPickup(task.id),
+                            'Diambil sendiri (#${task.orderCode}). Minta PIN '
+                            'Pickup dari kasir ${task.partnerName}.',
+                          )
+                        : null,
+                    onCompleteSelfPickup:
+                        isRecipientOwner &&
+                            task.isSelfPickup &&
+                            task.status == DistributionStatus.accepted
+                        ? () => showAppBottomSheet<void>(
+                            context: context,
+                            builder: (_) => DistributionPinSheet(
+                              taskId: task.id,
+                              orderCode: task.orderCode,
+                              listingTitle: task.listingTitle,
+                              counterpartyName: task.partnerName,
+                              mode: DistributionPinMode.selfPickup,
+                            ),
+                          )
+                        : null,
                     onMarkPickedUp:
                         canActAsVolunteer &&
+                            !task.isSelfPickup &&
                             isAssignedToMe &&
                             task.status == DistributionStatus.accepted
                         ? () => showAppBottomSheet<void>(
                             context: context,
                             builder: (_) => DistributionPinSheet(
                               taskId: task.id,
+                              orderCode: task.orderCode,
                               listingTitle: task.listingTitle,
                               counterpartyName: task.partnerName,
                               mode: DistributionPinMode.pickup,
@@ -441,12 +685,14 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                         : null,
                     onMarkDelivered:
                         canActAsVolunteer &&
+                            !task.isSelfPickup &&
                             isAssignedToMe &&
                             task.status == DistributionStatus.pickedUp
                         ? () => showAppBottomSheet<void>(
                             context: context,
                             builder: (_) => DistributionPinSheet(
                               taskId: task.id,
+                              orderCode: task.orderCode,
                               listingTitle: task.listingTitle,
                               counterpartyName: task.recipientName,
                               mode: DistributionPinMode.delivery,
@@ -474,6 +720,8 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
     required String? claimsUserId,
     required AppRole role,
     required Set<Permission> permissions,
+    required List<FoodSafetyFeedback> feedbackItems,
+    required Map<String, String> partnerNameByListingId,
   }) {
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 220),
@@ -524,14 +772,43 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                         permissions: permissions,
                       );
 
+                  final hasRated =
+                      claimsUserId != null &&
+                      feedbackItems.any(
+                        (f) =>
+                            f.targetId == item.id && f.authorId == claimsUserId,
+                      );
+                  final partnerName =
+                      partnerNameByListingId[item.listingId] ??
+                      item.listingTitle;
+
                   return ReservationCard(
                     reservation: item,
                     now: now,
                     isBusy: isLoading,
                     showPickupPin: item.customerId == claimsUserId,
+                    hasRated: hasRated,
+                    onRate:
+                        item.customerId == claimsUserId &&
+                            status == ReservationStatus.completed &&
+                            !hasRated
+                        ? () => showAppBottomSheet<void>(
+                            context: context,
+                            builder: (_) => SubmitFeedbackSheet(
+                              targetId: item.id,
+                              orderCode: item.orderCode,
+                              partnerId: item.partnerId,
+                              partnerName: partnerName,
+                              itemTitle: item.listingTitle,
+                            ),
+                          )
+                        : null,
                     onPinCopied: () => ref
                         .read(snackbarServiceProvider)
                         .showInfo('Kode PIN disalin.'),
+                    onOrderCodeCopied: () => ref
+                        .read(snackbarServiceProvider)
+                        .showInfo('Kode #${item.orderCode} disalin.'),
                     onConfirmPayment: status == ReservationStatus.pendingPayment
                         ? () => _confirmPayment(item.id)
                         : null,
@@ -543,6 +820,7 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                             context: context,
                             builder: (_) => PinValidationSheet(
                               reservationId: item.id,
+                              orderCode: item.orderCode,
                               listingTitle: item.listingTitle,
                             ),
                           )

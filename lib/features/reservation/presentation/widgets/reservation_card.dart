@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/shared/widgets/app_status_chip.dart';
 import 'package:surplus_share/core/shared/widgets/app_surface_card.dart';
+import 'package:surplus_share/core/shared/widgets/handover_pin_widgets.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
@@ -20,6 +21,9 @@ class ReservationCard extends StatelessWidget {
     this.onCancel,
     this.onValidatePin,
     this.onPinCopied,
+    this.onOrderCodeCopied,
+    this.onRate,
+    this.hasRated = false,
     super.key,
   });
 
@@ -31,6 +35,9 @@ class ReservationCard extends StatelessWidget {
   final VoidCallback? onCancel;
   final VoidCallback? onValidatePin;
   final VoidCallback? onPinCopied;
+  final VoidCallback? onOrderCodeCopied;
+  final VoidCallback? onRate;
+  final bool hasRated;
 
   @override
   Widget build(BuildContext context) {
@@ -58,6 +65,26 @@ class ReservationCard extends StatelessWidget {
             spacing: AppSpacing.xs,
             runSpacing: AppSpacing.xs,
             children: [
+              Tooltip(
+                message: 'Ketuk untuk menyalin kode pesanan',
+                child: InkWell(
+                  borderRadius: AppRadius.circular(AppRadius.sm),
+                  onTap: () {
+                    unawaited(HapticFeedback.lightImpact());
+                    unawaited(
+                      Clipboard.setData(
+                        ClipboardData(text: reservation.orderCode),
+                      ),
+                    );
+                    onOrderCodeCopied?.call();
+                  },
+                  child: AppStatusChip(
+                    label: '#${reservation.orderCode}',
+                    icon: Icons.tag_rounded,
+                    tone: AppChipTone.primary,
+                  ),
+                ),
+              ),
               AppStatusChip(label: statusLabel, tone: statusTone),
               AppStatusChip(
                 label: reservation.channel == ListingChannel.donation
@@ -121,79 +148,53 @@ class ReservationCard extends StatelessWidget {
               status == ReservationStatus.confirmed &&
               reservation.pickupPin != null) ...[
             const SizedBox(height: AppSpacing.md),
-            Semantics(
-              label: 'Kode PIN serah terima ${reservation.pickupPin}',
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.lg,
-                  vertical: AppSpacing.md,
-                ),
-                decoration: BoxDecoration(
-                  color: colorScheme.primaryContainer,
-                  borderRadius: AppRadius.circular(AppRadius.md),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Kode PIN Serah Terima',
-                            style: textTheme.labelSmall?.copyWith(
-                              color: colorScheme.onPrimaryContainer,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            reservation.pickupPin!,
-                            style: textTheme.headlineSmall?.copyWith(
-                              color: colorScheme.onPrimaryContainer,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 4,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Salin PIN',
-                      onPressed: () {
-                        unawaited(
-                          Clipboard.setData(
-                            ClipboardData(text: reservation.pickupPin!),
-                          ),
-                        );
-                        onPinCopied?.call();
-                      },
-                      icon: Icon(
-                        Icons.copy_rounded,
-                        color: colorScheme.onPrimaryContainer,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            HandoverPinBanner(
+              label: 'Kode PIN Serah Terima',
+              orderCode: reservation.orderCode,
+              pin: reservation.pickupPin!,
+              qrTitle: 'QR Serah Terima',
+              subtitle: reservation.listingTitle,
+              largePin: true,
+              onPinCopied: onPinCopied,
             ),
           ],
           if (status == ReservationStatus.completed &&
               reservation.receipt != null) ...[
             const SizedBox(height: AppSpacing.md),
-            AppStatusChip(
-              label: 'Bukti: ${reservation.receipt!.receiptId}',
-              icon: Icons.verified_rounded,
-              tone: AppChipTone.tertiary,
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                AppStatusChip(
+                  label: 'Bukti: ${reservation.receipt!.receiptId}',
+                  icon: Icons.verified_rounded,
+                  tone: AppChipTone.tertiary,
+                ),
+                if (hasRated)
+                  const AppStatusChip(
+                    label: 'Sudah Dinilai',
+                    icon: Icons.star_rounded,
+                    tone: AppChipTone.primary,
+                  ),
+              ],
             ),
           ],
           if (onConfirmPayment != null ||
               onCancel != null ||
-              onValidatePin != null) ...[
+              onValidatePin != null ||
+              onRate != null) ...[
             const SizedBox(height: AppSpacing.md),
             Wrap(
               spacing: AppSpacing.sm,
               runSpacing: AppSpacing.sm,
               alignment: WrapAlignment.end,
               children: [
+                if (onRate != null)
+                  OutlinedButton.icon(
+                    onPressed: isBusy ? null : onRate,
+                    icon: const Icon(Icons.star_outline_rounded, size: 18),
+                    label: const Text('Beri Rating / Lapor'),
+                  ),
                 if (onCancel != null)
                   OutlinedButton(
                     onPressed: isBusy ? null : onCancel,

@@ -210,6 +210,20 @@ Menyisihkan sebagian `remaining_quantity` untuk diantar oleh `volunteer` ke `ver
 - **Response `200 OK`**: `{ "data": SurplusListing }` (`remaining_quantity` berkurang, `volunteer_allocated_portions` bertambah).
 - **Error `409`**: `{ "code": "INSUFFICIENT_STOCK", "message": "..." }`
 
+### 4.8 `PATCH /listings/{id}` *(Auth: `manageListing`, owner/admin)*
+Memperbarui informasi stok aktif (`title`, `description`, `channel`, `discount_format?`, `original_price`, `discounted_price`, `remaining_quantity`, `pickup_start`, `pickup_end`, `food_safety?`).
+- **Aturan Snapshot**: Reservasi yang sudah terbentuk sebelumnya **wajib mempertahankan snapshot item lama** dan tetap valid untuk diselesaikan dengan PIN.
+- **Response `200 OK`**: `{ "data": SurplusListing }`
+
+### 4.9 `DELETE /listings/{id}` *(Auth: `manageListing`, owner/admin)*
+Menghapus stok dari daftar aktif (soft-delete di server disarankan). Reservasi yang sudah ada sebelumnya tetap valid dan dapat diselesaikan dengan PIN.
+- **Response `204 No Content`** atau `200 OK`.
+
+### 4.10 `POST /listings/photos` *(Auth: `createListing` / `manageListing`, `multipart/form-data`)*
+Mengunggah foto asli paket makanan untuk disematkan pada field `image_url` saat `POST /listings` atau `PATCH /listings/{id}`.
+- **Form Field**: `file` *(binary, maks. 5 MB; JPEG/PNG/WebP)*.
+- **Response `201 Created`**: `{ "data": { "url": "https://cdn.surplusshare.id/listings/..." } }`.
+
 ---
 
 ## 4B. Titik Lokasi Tetap (`PinnedLocation`) & Distribusi Relawan (`DistributionTask`)
@@ -238,6 +252,8 @@ Digunakan untuk mengunci koordinat toko `donorPartner` (titik pickup) dan koordi
 ```json
 {
   "id": "dist-001",
+  "order_code": "DIST-0001",
+  "is_self_pickup": false,
   "listing_id": "lst-donation-1",
   "listing_title": "Donasi Kotak Makan Malam",
   "partner_id": "usr-partner-1",
@@ -270,6 +286,8 @@ Digunakan untuk mengunci koordinat toko `donorPartner` (titik pickup) dan koordi
 | `POST /distributions/{id}/accept` | `manageDistribution` (`volunteer` KYC `approved` / `admin`) | — | `200`: `{ "data": DistributionTask }` (`open -> accepted`, mengikat `volunteer_id`, menerbitkan `pickup_pin` & `delivery_pin` 6 digit) |
 | `POST /distributions/{id}/pickup` | `manageDistribution` (assigned volunteer) | `{ "pin": "482910" }` | `200`: `{ "data": DistributionTask }` (validasi `pickup_pin` dari mitra toko; `accepted -> pickedUp`). Salah PIN: `422` `INVALID_PIN` (`remaining_attempts`); salah 5x: `423` `PIN_LOCKED`. |
 | `POST /distributions/{id}/deliver` | `manageDistribution` (assigned volunteer) | `{ "pin": "739104" }` | `200`: `{ "data": DistributionTask }` (validasi `delivery_pin` dari panti/penerima; `pickedUp -> delivered`). Salah PIN: `422` `INVALID_PIN`; salah 5x: `423` `PIN_LOCKED`. |
+| `POST /distributions/{id}/self-pickup` | Target `verifiedRecipient` / `admin` | — | `200`: `{ "data": DistributionTask }` (`open -> accepted`, `is_self_pickup: true`, menerbitkan `pickup_pin` 6 digit agar penerima bisa langsung mengambil ke toko tanpa relawan). |
+| `POST /distributions/{id}/complete-self-pickup` | Target `verifiedRecipient` / `admin` | `{ "pin": "482910" }` | `200`: `{ "data": DistributionTask }` (validasi `pickup_pin` dari mitra toko; langsung `accepted -> delivered` dalam 1 tahap). |
 | `POST /distributions/{id}/cancel` | Owner `donorPartner` / `admin` | — | `200`: `{ "data": DistributionTask }` (hanya sebelum `pickedUp`; `open/accepted -> cancelled`, mengembalikan stok ke listing). Error `409` `INVALID_DISTRIBUTION_TRANSITION` / `404` `DISTRIBUTION_NOT_FOUND`. |
 
 ---
@@ -357,6 +375,7 @@ Mengunggah file dokumen legalitas, surat rekomendasi, atau KTP penanggung jawab 
 ```json
 {
   "id": "res-001",
+  "order_code": "SS-0001",
   "listing_id": "lst-flash-1",
   "listing_title": "Paket Nasi Campur Nusantara",
   "partner_id": "usr-partner-1",
@@ -414,7 +433,33 @@ Mengunggah file dokumen legalitas, surat rekomendasi, atau KTP penanggung jawab 
 
 ---
 
-## 7. Push Notification Payload (Geolocation Radius 1–3 km & Mitra Favorit)
+## 7. Push Notification, Device Token & Rating Keamanan Pangan
+
+### 7.1 Registrasi Token Perangkat (`POST /notifications/device-token`) *(Authenticated)*
+Mendaftarkan token FCM/APNs untuk notifikasi stok radius 1–3 km, tugas distribusi baru bagi relawan, dan pengingat H-30 menit sebelum `pickup_end`.
+- **Request**: `{ "token": "<fcm_or_apns_token>", "platform": "android" | "ios" | "web" }`
+- **Response `200 OK`**: `{ "status": "ok" }`
+
+### 7.2 Rating & Laporan Keamanan Pangan (`GET /feedback`, `POST /feedback`) *(Authenticated)*
+Pasca-serah terima (`completed` / `delivered`), konsumen atau panti dapat memberi rating 1–5 bintang dan melaporkan jika makanan tidak layak konsumsi (`is_food_safe: false`, komentar wajib >= 8 karakter).
+- **POST Request**:
+  ```json
+  {
+    "id": "fb-1234abcd",
+    "target_id": "res-001",
+    "order_code": "SS-0001",
+    "partner_id": "usr-partner-1",
+    "partner_name": "Resto Nusantara",
+    "author_id": "usr-consumer-1",
+    "rating": 5,
+    "is_food_safe": true,
+    "comment": "Makanan hangat dan kemasan rapi",
+    "created_at": "2026-11-28T11:30:00Z"
+  }
+  ```
+- **Response `201 Created`**: `{ "data": FoodSafetyFeedback }`
+
+### 7.3 Payload Push Notification (Geolocation Radius 1–3 km & Mitra Favorit)
 
 Saat mitra mempublikasikan listing baru (`POST /listings`), backend disarankan mengirim push notification FCM/APNs hanya ke pengguna yang:
 1. Memiliki izin akses channel listing (`donation` hanya untuk `verifiedRecipient` / `approved`),

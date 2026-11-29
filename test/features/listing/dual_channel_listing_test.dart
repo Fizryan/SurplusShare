@@ -231,9 +231,9 @@ void main() {
                 pickupEnd: end,
               ),
             );
-        expect(created, isTrue);
+        expect(created, isNotNull);
 
-        final createdItem = container.read(listingNotifierProvider).items.first;
+        final createdItem = created!;
         expect(createdItem.discountPercent, 60);
 
         final converted = await container
@@ -475,7 +475,7 @@ void main() {
                 pickupEnd: now.add(const Duration(hours: 3)),
               ),
             );
-        expect(ok, isTrue);
+        expect(ok, isNotNull);
 
         // Partner sees their own donation listing in Beranda for management.
         final partnerVisible = container.read(visibleListingsProvider);

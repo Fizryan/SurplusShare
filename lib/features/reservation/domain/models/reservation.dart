@@ -19,6 +19,7 @@ class Reservation {
     required this.pickupWindow,
     required this.status,
     required this.createdAt,
+    this._orderCode,
     this.paymentSession,
     this.pickupPin,
     this.failedPinAttempts = 0,
@@ -31,8 +32,14 @@ class Reservation {
     final rawWindow = json['pickup_window'] ?? json['pickupWindow'];
     final rawPayment = json['payment_session'] ?? json['paymentSession'];
     final rawReceipt = json['receipt'];
+    final id = json['id'] as String? ?? '';
+    final rawOrderCode =
+        json['order_code'] as String? ?? json['orderCode'] as String?;
     return Reservation(
-      id: json['id'] as String? ?? '',
+      id: id,
+      orderCode: rawOrderCode != null && rawOrderCode.trim().isNotEmpty
+          ? rawOrderCode.trim()
+          : deriveOrderCode(id),
       listingId:
           json['listing_id'] as String? ?? json['listingId'] as String? ?? '',
       listingTitle:
@@ -78,7 +85,10 @@ class Reservation {
   }
 
   final String id;
+  final String? _orderCode;
   final String listingId;
+
+  String get orderCode => _orderCode ?? deriveOrderCode(id);
   final String listingTitle;
   final String partnerId;
   final String customerId;
@@ -112,6 +122,14 @@ class Reservation {
         current == ReservationStatus.confirmed;
   }
 
+  static String deriveOrderCode(String id) {
+    final cleaned = id.replaceAll(RegExp('[^a-zA-Z0-9]'), '').toUpperCase();
+    final suffix = cleaned.length >= 4
+        ? cleaned.substring(cleaned.length - 4)
+        : cleaned.padLeft(4, '0');
+    return 'SS-$suffix';
+  }
+
   Reservation copyWith({
     ReservationStatus? status,
     String? pickupPin,
@@ -121,6 +139,7 @@ class Reservation {
   }) {
     return Reservation(
       id: id,
+      orderCode: orderCode,
       listingId: listingId,
       listingTitle: listingTitle,
       partnerId: partnerId,
@@ -143,6 +162,7 @@ class Reservation {
     if (identical(this, other)) return true;
     return other is Reservation &&
         other.id == id &&
+        other.orderCode == orderCode &&
         other.listingId == listingId &&
         other.listingTitle == listingTitle &&
         other.partnerId == partnerId &&
@@ -162,6 +182,7 @@ class Reservation {
   @override
   int get hashCode => Object.hash(
     id,
+    orderCode,
     listingId,
     listingTitle,
     partnerId,

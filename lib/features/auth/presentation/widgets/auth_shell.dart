@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/core/shared/widgets/app_brand_logo.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 
 class AuthShell extends StatelessWidget {
@@ -147,19 +148,7 @@ class _BrandHeader extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: colorScheme.primaryContainer,
-            borderRadius: AppRadius.circular(AppRadius.md),
-          ),
-          child: Icon(
-            Icons.eco_outlined,
-            color: colorScheme.onPrimaryContainer,
-            size: 20,
-          ),
-        ),
+        const AppBrandLogo(size: 40),
         const SizedBox(width: AppSpacing.md),
         Flexible(
           child: Text(

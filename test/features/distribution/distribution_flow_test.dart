@@ -288,5 +288,51 @@ void main() {
           .remainingQuantity;
       expect(restoredRemaining, equals(initialRemaining));
     });
+
+    test(
+      'verifiedRecipient self-pickup fallback without volunteer completes in '
+      '1 step via store pickupPin',
+      () async {
+        final container = createContainer();
+        addTearDown(container.dispose);
+
+        await container
+            .read(authNotifierProvider.notifier)
+            .signInWithGoogle(
+              debugAccountId: DummyAuthAccounts.verifiedRecipient.id,
+            );
+        await container.read(distributionNotifierProvider.notifier).loadTasks();
+
+        final openTask = container
+            .read(distributionNotifierProvider)
+            .tasks
+            .firstWhere((t) => t.status == DistributionStatus.open);
+        expect(openTask.orderCode, startsWith('DIST-'));
+
+        final claimed = await container
+            .read(distributionNotifierProvider.notifier)
+            .claimSelfPickup(openTask.id);
+        expect(claimed, isTrue);
+
+        final accepted = container
+            .read(distributionNotifierProvider)
+            .tasks
+            .firstWhere((t) => t.id == openTask.id);
+        expect(accepted.isSelfPickup, isTrue);
+        expect(accepted.pickupPin, matches(RegExp(r'^\d{6}$')));
+
+        final completed = await container
+            .read(distributionNotifierProvider.notifier)
+            .completeSelfPickup(taskId: openTask.id, pin: accepted.pickupPin!);
+        expect(completed, isTrue);
+
+        final finalTask = container
+            .read(distributionNotifierProvider)
+            .tasks
+            .firstWhere((t) => t.id == openTask.id);
+        expect(finalTask.status, equals(DistributionStatus.delivered));
+        expect(finalTask.deliveredAt, isNotNull);
+      },
+    );
   });
 }

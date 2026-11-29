@@ -7,6 +7,7 @@ import 'package:surplus_share/features/listing/domain/models/listing_channel.dar
 import 'package:surplus_share/features/listing/domain/models/listing_failure.dart';
 import 'package:surplus_share/features/listing/domain/models/pickup_window.dart';
 import 'package:surplus_share/features/listing/domain/models/surplus_listing.dart';
+import 'package:surplus_share/features/listing/domain/models/update_listing_input.dart';
 import 'package:surplus_share/features/location/domain/models/geo_point.dart';
 import 'package:uuid/uuid.dart';
 
@@ -40,6 +41,15 @@ abstract interface class ListingRepository {
   Future<Either<ListingFailure, SurplusListing>> allocateVolunteerPortions({
     required String listingId,
     required int portions,
+  });
+
+  Future<Either<ListingFailure, SurplusListing>> updateListing({
+    required String listingId,
+    required UpdateListingInput input,
+  });
+
+  Future<Either<ListingFailure, Unit>> deleteListing({
+    required String listingId,
   });
 }
 
@@ -99,6 +109,7 @@ class InMemoryListingRepository implements ListingRepository {
       createdAt: now,
       location: input.location,
       address: input.address?.trim(),
+      imageUrl: input.imageUrl?.trim(),
       foodSafety: input.foodSafety,
     );
 
@@ -278,6 +289,56 @@ class InMemoryListingRepository implements ListingRepository {
     );
     _items[index] = updated;
     return right(updated);
+  }
+
+  @override
+  Future<Either<ListingFailure, SurplusListing>> updateListing({
+    required String listingId,
+    required UpdateListingInput input,
+  }) async {
+    _expireStaleListings();
+    final index = _items.indexWhere((item) => item.id == listingId);
+    if (index == -1) return left(const ListingNotFoundFailure());
+
+    final now = _clock().toUtc();
+    final error = input.validate(now: now);
+    if (error != null) return left(ListingValidationFailure(error));
+
+    final current = _items[index];
+    final nextTotal = input.remainingQuantity > current.totalQuantity
+        ? input.remainingQuantity
+        : current.totalQuantity;
+    final nextStatus = input.remainingQuantity == 0
+        ? ListingStatus.soldOut
+        : ListingStatus.active;
+
+    final updated = current.copyWith(
+      title: input.title.trim(),
+      description: input.description.trim(),
+      channel: input.channel,
+      discountFormat: input.discountFormat,
+      clearDiscountFormat: input.channel == ListingChannel.donation,
+      originalPrice: input.originalPrice,
+      discountedPrice: input.discountedPrice,
+      totalQuantity: nextTotal,
+      remainingQuantity: input.remainingQuantity,
+      pickupWindow: input.pickupWindow,
+      status: nextStatus,
+      imageUrl: input.imageUrl?.trim(),
+      foodSafety: input.foodSafety,
+    );
+    _items[index] = updated;
+    return right(updated);
+  }
+
+  @override
+  Future<Either<ListingFailure, Unit>> deleteListing({
+    required String listingId,
+  }) async {
+    final index = _items.indexWhere((item) => item.id == listingId);
+    if (index == -1) return left(const ListingNotFoundFailure());
+    _items.removeAt(index);
+    return right(unit);
   }
 
   void _expireStaleListings() {

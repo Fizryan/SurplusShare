@@ -1,7 +1,7 @@
 name: surplus_share
 description: "Don't Waste Your Food"
 publish_to: "none"
-version: 0.1.0+1
+version: 0.2.0
 
 environment:
   sdk: ^3.14.0
@@ -12,6 +12,7 @@ dependencies:
     sdk: flutter
 
   flutter_map: ^8.3.2
+  flutter_native_splash: ^2.4.7
   flutter_riverpod: ^3.5.0
   flutter_secure_storage: ^11.2.0
   fpdart: ^1.2.0
@@ -26,12 +27,17 @@ dependencies:
   latlong2: ^0.10.1
   logger: ^2.8.0
   material_ui: ^1.1.0
+  open_filex: ^4.7.0
   path: ^1.9.1
   path_provider: ^2.1.6
   pdf: ^3.13.1
+  qr_flutter: ^4.1.0
+  share_plus: ^13.3.1
+  url_launcher: ^6.3.1
   uuid: ^4.6.0
 
 dev_dependencies:
+  flutter_launcher_icons: ^0.14.3
   flutter_test:
     sdk: flutter
   mocktail: ^1.0.5
@@ -39,3 +45,24 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/surplus-share-icon_512x512.png
+
+flutter_native_splash:
+  color: "#F5FBF5"
+  color_dark: "#101511"
+  image: assets/images/surplus-share-icon_512x512.png
+  image_dark: assets/images/surplus-share-icon_512x512.png
+  android_12:
+    color: "#F5FBF5"
+    color_dark: "#101511"
+    image: assets/images/surplus-share-icon_1152x1152.png
+    image_dark: assets/images/surplus-share-icon_1152x1152.png
+  web: false
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: assets/images/surplus-share-icon_512x512.png
+  adaptive_icon_background: "#F5FBF5"
+  adaptive_icon_foreground: assets/images/surplus-share-icon_1152x1152.png

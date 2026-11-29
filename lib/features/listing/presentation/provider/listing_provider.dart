@@ -11,6 +11,7 @@ import 'package:surplus_share/core/permission/permission_provider.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
 import 'package:surplus_share/core/utils/constants/box_strings.dart';
 import 'package:surplus_share/features/kyc/presentation/provider/kyc_provider.dart';
+import 'package:surplus_share/features/listing/data/listing_photo_service.dart';
 import 'package:surplus_share/features/listing/data/listing_repository.dart';
 import 'package:surplus_share/features/listing/data/remote_listing_repository.dart';
 import 'package:surplus_share/features/listing/domain/models/create_listing_input.dart';
@@ -18,8 +19,10 @@ import 'package:surplus_share/features/listing/domain/models/food_safety_declara
 import 'package:surplus_share/features/listing/domain/models/food_safety_filter.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_failure.dart';
+import 'package:surplus_share/features/listing/domain/models/listing_template.dart';
 import 'package:surplus_share/features/listing/domain/models/pickup_window.dart';
 import 'package:surplus_share/features/listing/domain/models/surplus_listing.dart';
+import 'package:surplus_share/features/listing/domain/models/update_listing_input.dart';
 import 'package:surplus_share/features/listing/domain/policy/listing_access_policy.dart';
 import 'package:surplus_share/features/location/presentation/provider/location_provider.dart';
 
@@ -70,6 +73,67 @@ final listingRepositoryProvider = Provider<ListingRepository>((ref) {
   return RemoteListingRepository(dio: ref.watch(authenticatedDioProvider));
 });
 
+final listingPhotoServiceProvider = Provider<ListingPhotoService>((ref) {
+  final config = ref.watch(apiConfigProvider);
+  if (config.isDemoMode) {
+    return DemoListingPhotoService();
+  }
+  return RemoteListingPhotoService(dio: ref.watch(authenticatedDioProvider));
+});
+
+final listingTemplatesProvider =
+    NotifierProvider<ListingTemplatesNotifier, List<ListingTemplate>>(
+      ListingTemplatesNotifier.new,
+    );
+
+class ListingTemplatesNotifier extends Notifier<List<ListingTemplate>> {
+  @override
+  List<ListingTemplate> build() {
+    final userId = ref.watch(currentUserIdProvider);
+    if (userId == null) return const <ListingTemplate>[];
+    final cached = ref
+        .read(cacheStoreProvider)
+        .readJson(CacheKeys.listingTemplatesFor(userId));
+    if (cached == null) return const <ListingTemplate>[];
+    final raw = cached['items'];
+    if (raw is! List) return const <ListingTemplate>[];
+    try {
+      return List<ListingTemplate>.unmodifiable([
+        for (final entry in raw.whereType<Map<dynamic, dynamic>>())
+          ListingTemplate.fromJson(Map<String, dynamic>.from(entry)),
+      ]);
+    } on Object {
+      return const <ListingTemplate>[];
+    }
+  }
+
+  Future<void> saveTemplate(ListingTemplate template) async {
+    final filtered = state.where((t) => t.id != template.id).toList();
+    final next = List<ListingTemplate>.unmodifiable([template, ...filtered]);
+    state = next;
+    await _persist(next);
+  }
+
+  Future<void> deleteTemplate(String id) async {
+    final next = List<ListingTemplate>.unmodifiable(
+      state.where((t) => t.id != id),
+    );
+    state = next;
+    await _persist(next);
+  }
+
+  Future<void> _persist(List<ListingTemplate> items) async {
+    final userId = ref.read(currentUserIdProvider);
+    if (userId == null) return;
+    await ref.read(cacheStoreProvider).writeJson(
+      CacheKeys.listingTemplatesFor(userId),
+      {
+        'items': [for (final item in items) item.toJson()],
+      },
+    );
+  }
+}
+
 final listingChannelFilterProvider =
     NotifierProvider<ListingChannelFilterNotifier, ListingChannel?>(
       ListingChannelFilterNotifier.new,
@@ -105,7 +169,11 @@ class FoodSafetyFilterNotifier extends Notifier<FoodSafetyFilter> {
         .read(cacheStoreProvider)
         .readJson(CacheKeys.foodSafetyFilterFor(userId));
     if (cached == null) return const FoodSafetyFilter();
-    return FoodSafetyFilter.fromJson(cached);
+    try {
+      return FoodSafetyFilter.fromJson(cached);
+    } on Object {
+      return const FoodSafetyFilter();
+    }
   }
 
   Future<void> setHalalOnly({required bool enabled}) async {
@@ -245,10 +313,11 @@ class ListingNotifier extends Notifier<ListingState> {
 
   @override
   ListingState build() {
-    ref.watch(currentUserIdProvider);
+    final userId = ref.watch(currentUserIdProvider);
+    if (userId == null) return const ListingState();
     final cached = ref
         .read(cacheStoreProvider)
-        .readJson(CacheKeys.listingsSnapshot, allowStale: true);
+        .readJson(CacheKeys.listingsSnapshot);
     if (cached == null) return const ListingState();
     final rawItems = cached['items'];
     if (rawItems is! List) return const ListingState();
@@ -264,6 +333,7 @@ class ListingNotifier extends Notifier<ListingState> {
   }
 
   Future<void> loadListings() async {
+    if (state.isLoading) return;
     state = state.copyWith(isLoading: true, clearFailure: true);
     final result = await ref.read(listingRepositoryProvider).getListings();
     if (!ref.mounted) return;
@@ -307,8 +377,8 @@ class ListingNotifier extends Notifier<ListingState> {
     }
   }
 
-  Future<bool> createListing(CreateListingInput input) async {
-    if (state.isLoading) return false;
+  Future<SurplusListing?> createListing(CreateListingInput input) async {
+    if (state.isLoading) return null;
     final permissions = ref.read(currentPermissionProvider);
     if (!ListingAccessPolicy.canCreate(permissions)) {
       state = state.copyWith(
@@ -316,28 +386,28 @@ class ListingNotifier extends Notifier<ListingState> {
           'Hanya mitra terverifikasi yang dapat mengunggah stok makanan.',
         ),
       );
-      return false;
+      return null;
     }
 
     state = state.copyWith(isLoading: true, clearFailure: true);
     final result = await ref
         .read(listingRepositoryProvider)
         .createListing(input);
-    if (!ref.mounted) return false;
-    return await result.fold<Future<bool>>(
+    if (!ref.mounted) return null;
+    return await result.fold<Future<SurplusListing?>>(
       (failure) async {
         state = state.copyWith(isLoading: false, failure: failure);
-        return false;
+        return null;
       },
       (created) async {
         final nextItems = [created, ...state.items];
         state = state.copyWith(isLoading: false, items: nextItems);
         await _persistCache(nextItems);
-        if (!ref.mounted) return true;
+        if (!ref.mounted) return created;
         await ref
             .read(locationNotifierProvider.notifier)
             .notifyIfRelevant(created);
-        return true;
+        return created;
       },
     );
   }
@@ -375,6 +445,56 @@ class ListingNotifier extends Notifier<ListingState> {
       action: () => ref
           .read(listingRepositoryProvider)
           .allocateVolunteerPortions(listingId: listingId, portions: portions),
+    );
+  }
+
+  Future<bool> updateListing({
+    required String listingId,
+    required UpdateListingInput input,
+  }) {
+    return _runManagedAction(
+      listingId: listingId,
+      deniedMessage: 'Anda tidak memiliki izin mengubah stok ini.',
+      action: () => ref
+          .read(listingRepositoryProvider)
+          .updateListing(listingId: listingId, input: input),
+    );
+  }
+
+  Future<bool> deleteListing(String listingId) async {
+    if (state.isLoading) return false;
+    final target = _findById(listingId);
+    if (target == null) {
+      state = state.copyWith(failure: const ListingNotFoundFailure());
+      return false;
+    }
+    if (!_canManage(target)) {
+      state = state.copyWith(
+        failure: const ListingPermissionDeniedFailure(
+          'Anda tidak memiliki izin menghapus stok ini.',
+        ),
+      );
+      return false;
+    }
+
+    state = state.copyWith(isLoading: true, clearFailure: true);
+    final result = await ref
+        .read(listingRepositoryProvider)
+        .deleteListing(listingId: listingId);
+    if (!ref.mounted) return false;
+    return result.fold<bool>(
+      (failure) {
+        state = state.copyWith(isLoading: false, failure: failure);
+        return false;
+      },
+      (_) {
+        final nextItems = state.items
+            .where((item) => item.id != listingId)
+            .toList(growable: false);
+        state = state.copyWith(isLoading: false, items: nextItems);
+        unawaited(_persistCache(nextItems));
+        return true;
+      },
     );
   }
 
@@ -491,7 +611,9 @@ class ListingNotifier extends Notifier<ListingState> {
           failure: quotaSyncFailure,
         );
         await _persistCache(nextItems);
-        return quotaSyncFailure == null;
+        // Stock was already mutated on the server; return true to avoid
+        // duplicate claim retries even if local quota sync lagged.
+        return true;
       },
     );
   }

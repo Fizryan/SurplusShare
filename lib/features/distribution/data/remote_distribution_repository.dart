@@ -84,6 +84,27 @@ class RemoteDistributionRepository implements DistributionRepository {
   }
 
   @override
+  Future<Either<DistributionFailure, DistributionTask>> claimSelfPickup({
+    required String taskId,
+    required String recipientId,
+    required String recipientName,
+  }) {
+    return _postSingle(ApiEndpoints.selfPickupDistribution(taskId));
+  }
+
+  @override
+  Future<Either<DistributionFailure, DistributionTask>> completeSelfPickup({
+    required String taskId,
+    required String recipientId,
+    required String pin,
+  }) {
+    return _postSingle(
+      ApiEndpoints.completeSelfPickupDistribution(taskId),
+      data: <String, dynamic>{'pin': pin.trim()},
+    );
+  }
+
+  @override
   Future<Either<DistributionFailure, DistributionTask>> cancelTask({
     required String taskId,
   }) {
