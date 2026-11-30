@@ -51,12 +51,10 @@ class FeedbackState {
       Object.hash(Object.hashAll(items), isSubmitting, errorMessage);
 }
 
+/// Feedback is kept local-only because `/feedback` is not part of the
+/// Backend SPEC v1 API surface.
 final feedbackRepositoryProvider = Provider<FeedbackRepository>((ref) {
-  final config = ref.watch(apiConfigProvider);
-  if (config.isDemoMode) {
-    return InMemoryFeedbackRepository();
-  }
-  return RemoteFeedbackRepository(ref.watch(authenticatedDioProvider));
+  return InMemoryFeedbackRepository();
 });
 
 final feedbackNotifierProvider =

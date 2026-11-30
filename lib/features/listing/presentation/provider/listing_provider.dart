@@ -78,7 +78,10 @@ final listingPhotoServiceProvider = Provider<ListingPhotoService>((ref) {
   if (config.isDemoMode) {
     return DemoListingPhotoService();
   }
-  return RemoteListingPhotoService(dio: ref.watch(authenticatedDioProvider));
+  return RemoteListingPhotoService(
+    dio: ref.watch(authenticatedDioProvider),
+    uploadDio: ref.watch(publicDioProvider),
+  );
 });
 
 final listingTemplatesProvider =
@@ -295,14 +298,7 @@ listingCountdownProvider = Provider.autoDispose
       final snapshot = entry.window.snapshot(now: now);
 
       if (entry.status == ListingStatus.active && snapshot.isExpired) {
-        final notifier = ref.read(listingNotifierProvider.notifier);
-        unawaited(
-          Future.microtask(() {
-            if (ref.mounted) {
-              notifier.syncExpiredStatuses();
-            }
-          }),
-        );
+        ref.read(listingNotifierProvider.notifier).scheduleExpireSync();
       }
 
       return snapshot;
@@ -310,6 +306,21 @@ listingCountdownProvider = Provider.autoDispose
 
 class ListingNotifier extends Notifier<ListingState> {
   static const Duration _cacheTtl = Duration(minutes: 5);
+  static const int _maxCachedListings = 50;
+  bool _expireSyncScheduled = false;
+
+  void scheduleExpireSync() {
+    if (_expireSyncScheduled) return;
+    _expireSyncScheduled = true;
+    unawaited(
+      Future.microtask(() {
+        _expireSyncScheduled = false;
+        if (ref.mounted) {
+          syncExpiredStatuses();
+        }
+      }),
+    );
+  }
 
   @override
   ListingState build() {
@@ -350,7 +361,9 @@ class ListingNotifier extends Notifier<ListingState> {
 
   Future<void> _persistCache(List<SurplusListing> items) async {
     await ref.read(cacheStoreProvider).writeJson(CacheKeys.listingsSnapshot, {
-      'items': [for (final item in items) item.toJson()],
+      'items': [
+        for (final item in items.take(_maxCachedListings)) item.toJson(),
+      ],
     }, ttl: _cacheTtl);
   }
 

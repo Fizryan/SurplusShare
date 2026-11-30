@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
+import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
@@ -28,6 +29,7 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
   final _phoneController = TextEditingController();
   final _beneficiaryController = TextEditingController(text: '25');
 
+  AppRole _requestedRole = AppRole.verifiedRecipient;
   RecipientCategory _category = RecipientCategory.orphanage;
   KycDocument? _primaryDoc;
   KycDocument? _idCardDoc;
@@ -116,6 +118,7 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
 
     final input = SubmitKycInput(
       userId: userId,
+      requestedRole: _requestedRole,
       organizationName: _orgController.text.trim(),
       category: _category,
       address: _addressController.text.trim(),
@@ -155,6 +158,45 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Text(
+              'Peran yang Diajukan',
+              style: textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                for (final role in const [
+                  AppRole.verifiedRecipient,
+                  AppRole.donorPartner,
+                  AppRole.volunteer,
+                ])
+                  ChoiceChip(
+                    label: Text(AppFormatters.roleLabel(role)),
+                    selected: _requestedRole == role,
+                    onSelected: isBusy
+                        ? null
+                        : (_) => setState(() {
+                            _requestedRole = role;
+                            if (role == AppRole.volunteer) {
+                              _category =
+                                  RecipientCategory.distributionVolunteer;
+                            } else if (_category ==
+                                RecipientCategory.distributionVolunteer) {
+                              _category = RecipientCategory.orphanage;
+                            }
+                            if (_primaryDoc != null &&
+                                _primaryDoc!.type != _primaryDocType) {
+                              _primaryDoc = null;
+                            }
+                          }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.md),
             Wrap(
               spacing: AppSpacing.xs,
               runSpacing: AppSpacing.xs,
@@ -167,6 +209,11 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
                         ? null
                         : (_) => setState(() {
                             _category = c;
+                            if (c == RecipientCategory.distributionVolunteer) {
+                              _requestedRole = AppRole.volunteer;
+                            } else if (_requestedRole == AppRole.volunteer) {
+                              _requestedRole = AppRole.verifiedRecipient;
+                            }
                             if (_primaryDoc != null &&
                                 _primaryDoc!.type != _primaryDocType) {
                               _primaryDoc = null;

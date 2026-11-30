@@ -46,29 +46,31 @@ void main() {
     );
   });
 
-  group('AuthRepositoryImpl (Google Auth — Session Token Only)', () {
+  group('AuthRepositoryImpl (Google Auth — Better Auth Bearer SPEC)', () {
     test(
-      'signInWithGoogle exchanges Google idToken and saves session token',
+      'signInWithGoogle sends strict { idToken } and hydrates session/user',
       () async {
         when(() => googleAuthClient.signIn())
             .thenAnswer((_) async => sampleCredential);
         when(
           () => dio.post<Map<String, dynamic>>(
             ApiEndpoints.googleAuth,
-            data: {
-              'id_token': 'google-id-token-123',
-              'google_id': 'google-sub-1',
-              'email': 'budi@gmail.com',
-              'name': 'Budi',
-              'picture': 'https://example.com/photo.jpg',
-            },
+            data: {'idToken': 'google-id-token-123'},
           ),
         ).thenAnswer(
           (_) async => Response<Map<String, dynamic>>(
             requestOptions: RequestOptions(path: ApiEndpoints.googleAuth),
             statusCode: 200,
             data: {
-              'data': {'access_token': 'acc-1'},
+              'token': 'opaque-better-auth-token',
+              'session': {'expiresAt': '2030-01-01T00:00:00.000Z'},
+              'user': {
+                'id': 'usr-1',
+                'name': 'Budi',
+                'email': 'budi@gmail.com',
+                'image': 'https://example.com/photo.jpg',
+                'role': 'user',
+              },
             },
           ),
         );
@@ -76,15 +78,14 @@ void main() {
 
         final result = await repository.signInWithGoogle();
 
-        expect(
-          result,
-          right<AuthFailure, AuthTokens>(
-            const AuthTokens(accessToken: 'acc-1'),
-          ),
-        );
-        verify(
-          () => tokenStorage.saveTokens(const AuthTokens(accessToken: 'acc-1')),
-        ).called(1);
+        expect(result.isRight(), isTrue);
+        final tokens = result.getOrElse((_) => throw StateError('unexpected'));
+        expect(tokens.accessToken, 'opaque-better-auth-token');
+        expect(tokens.claims?.subject, 'usr-1');
+        expect(tokens.claims?.displayName, 'Budi');
+        expect(tokens.claims?.email, 'budi@gmail.com');
+        expect(tokens.claims?.photoUrl, 'https://example.com/photo.jpg');
+        verify(() => tokenStorage.saveTokens(tokens)).called(1);
       },
     );
 
@@ -187,6 +188,73 @@ void main() {
 
       expect(result, right<AuthFailure, Unit>(unit));
       verify(() => googleAuthClient.signOut()).called(1);
+      verify(() => tokenStorage.clearTokens()).called(1);
+    });
+
+    test('restoreSession hydrates session via GET /me', () async {
+      when(() => tokenStorage.getTokens())
+          .thenAnswer((_) async => const AuthTokens(accessToken: 'opaque-tok'));
+      when(() => tokenStorage.saveTokens(any())).thenAnswer((_) async {});
+      when(
+        () => dio.get<Map<String, dynamic>>(
+          ApiEndpoints.me,
+          options: any(named: 'options'),
+        ),
+      ).thenAnswer(
+        (_) async => Response<Map<String, dynamic>>(
+          requestOptions: RequestOptions(path: ApiEndpoints.me),
+          statusCode: 200,
+          data: {
+            'session': {'expiresAt': '2030-01-01T00:00:00.000Z'},
+            'user': {
+              'id': 'usr-me',
+              'name': 'Astro',
+              'email': 'astro@gmail.com',
+              'role': 'donorPartner',
+            },
+          },
+        ),
+      );
+
+      final result = await repository.restoreSession();
+
+      expect(result.isRight(), isTrue);
+      final tokens = result.getOrElse((_) => null);
+      expect(tokens?.accessToken, 'opaque-tok');
+      expect(tokens?.claims?.subject, 'usr-me');
+      expect(tokens?.claims?.displayName, 'Astro');
+    });
+
+    test('restoreSession clears stored token on 401 from GET /me', () async {
+      when(
+        () => tokenStorage.getTokens(),
+      ).thenAnswer((_) async => const AuthTokens(accessToken: 'revoked-tok'));
+      when(() => tokenStorage.clearTokens()).thenAnswer((_) async {});
+      when(
+        () => dio.get<Map<String, dynamic>>(
+          ApiEndpoints.me,
+          options: any(named: 'options'),
+        ),
+      ).thenThrow(
+        DioException(
+          requestOptions: RequestOptions(path: ApiEndpoints.me),
+          response: Response<Map<String, dynamic>>(
+            requestOptions: RequestOptions(path: ApiEndpoints.me),
+            statusCode: 401,
+            data: {'error': 'Unauthorized'},
+          ),
+          type: DioExceptionType.badResponse,
+        ),
+      );
+
+      final result = await repository.restoreSession();
+
+      expect(
+        result,
+        left<AuthFailure, AuthTokens?>(
+          const UnauthorizedFailure('Unauthorized'),
+        ),
+      );
       verify(() => tokenStorage.clearTokens()).called(1);
     });
 

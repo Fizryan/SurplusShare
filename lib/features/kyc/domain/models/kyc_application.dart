@@ -16,6 +16,7 @@ class KycApplication {
     required this.documents,
     required this.status,
     required this.submittedAt,
+    this.requestedRole,
     this.registrationNumber,
     this.approvedDailyQuota,
     this.rejectionReason,
@@ -26,11 +27,28 @@ class KycApplication {
   factory fromJson(Map<String, dynamic> json) {
     final rawCategory = json['category'] as String? ?? '';
     final rawStatus = json['status'] as String? ?? '';
+    final rawRequestedRole =
+        (json['requestedRole'] ?? json['requested_role']) as String?;
     final rawDocs = json['documents'];
     final rawReviewedAt = json['reviewed_at'] ?? json['reviewedAt'];
+    final rawSubmittedAt =
+        (json['submitted_at'] ?? json['submittedAt'] ?? json['createdAt'])
+            as String?;
+
+    AppRole? parsedRole;
+    if (rawRequestedRole != null && rawRequestedRole.trim().isNotEmpty) {
+      for (final r in AppRole.values) {
+        if (r.name.toLowerCase() == rawRequestedRole.trim().toLowerCase()) {
+          parsedRole = r;
+          break;
+        }
+      }
+    }
+
     return KycApplication(
       id: json['id'] as String? ?? '',
       userId: json['user_id'] as String? ?? json['userId'] as String? ?? '',
+      requestedRole: parsedRole,
       organizationName:
           json['organization_name'] as String? ??
           json['organizationName'] as String? ??
@@ -69,9 +87,9 @@ class KycApplication {
       rejectionReason:
           json['rejection_reason'] as String? ??
           json['rejectionReason'] as String?,
-      submittedAt: DateTime.parse(
-        (json['submitted_at'] ?? json['submittedAt']) as String,
-      ).toUtc(),
+      submittedAt: rawSubmittedAt != null
+          ? DateTime.parse(rawSubmittedAt).toUtc()
+          : DateTime.now().toUtc(),
       reviewedAt: rawReviewedAt is String
           ? DateTime.parse(rawReviewedAt).toUtc()
           : null,
@@ -82,6 +100,7 @@ class KycApplication {
 
   final String id;
   final String userId;
+  final AppRole? requestedRole;
   final String organizationName;
   final RecipientCategory category;
   final String? registrationNumber;
@@ -101,6 +120,8 @@ class KycApplication {
   bool get canResubmit => status == KycStatus.rejected;
 
   KycApplication copyWith({
+    AppRole? requestedRole,
+    List<KycDocument>? documents,
     KycStatus? status,
     int? approvedDailyQuota,
     bool clearApprovedDailyQuota = false,
@@ -112,13 +133,14 @@ class KycApplication {
     return KycApplication(
       id: id,
       userId: userId,
+      requestedRole: requestedRole ?? this.requestedRole,
       organizationName: organizationName,
       category: category,
       registrationNumber: registrationNumber,
       address: address,
       contactPhone: contactPhone,
       beneficiaryCount: beneficiaryCount,
-      documents: documents,
+      documents: documents ?? this.documents,
       status: status ?? this.status,
       approvedDailyQuota: clearApprovedDailyQuota
           ? null
@@ -138,6 +160,7 @@ class KycApplication {
     return other is KycApplication &&
         other.id == id &&
         other.userId == userId &&
+        other.requestedRole == requestedRole &&
         other.organizationName == organizationName &&
         other.category == category &&
         other.registrationNumber == registrationNumber &&
@@ -157,6 +180,7 @@ class KycApplication {
   int get hashCode => Object.hash(
     id,
     userId,
+    requestedRole,
     organizationName,
     category,
     registrationNumber,

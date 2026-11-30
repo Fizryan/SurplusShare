@@ -74,6 +74,47 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
     }
   }
 
+  Future<void> _editDisplayNameDialog(
+    BuildContext context,
+    WidgetRef ref, {
+    required String currentName,
+    required bool hasCustomName,
+  }) async {
+    final action = await showDialog<String>(
+      context: context,
+      builder: (_) => _TextInputDialog(
+        title: 'Ubah Nama Akun',
+        labelText: 'Nama Tampilan',
+        hintText: 'Mis. Warung Berkah / Budi Santoso',
+        initialValue: currentName,
+        confirmLabel: 'Simpan',
+        maxLength: CustomDisplayNameNotifier.maxLength,
+        inputKey: const Key('profile_edit_name_input'),
+        confirmKey: const Key('profile_edit_name_save'),
+        secondaryActionLabel: hasCustomName ? 'Pakai Nama Google' : null,
+        secondaryActionResult: '__RESET__',
+      ),
+    );
+    if (!mounted || action == null) return;
+
+    final notifier = ref.read(customDisplayNameProvider.notifier);
+    final snack = ref.read(snackbarServiceProvider);
+    if (action == '__RESET__') {
+      await notifier.resetToGoogleName();
+      if (!mounted) return;
+      snack.showInfo('Nama dikembalikan ke nama akun Google.');
+      return;
+    }
+
+    final error = await notifier.updateName(action);
+    if (!mounted) return;
+    if (error != null) {
+      snack.showError(error);
+    } else {
+      snack.showSuccess('Nama tampilan berhasil diperbarui.');
+    }
+  }
+
   Future<void> _approveKyc(WidgetRef ref, KycApplication app) async {
     final recommendedQuota = KycQuotaPolicy.recommendedDailyQuota(
       category: app.category,
@@ -115,36 +156,15 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
     WidgetRef ref,
     String applicationId,
   ) async {
-    final controller = TextEditingController();
-    String? reason;
-    try {
-      reason = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Tolak Pengajuan Verifikasi'),
-          content: TextField(
-            controller: controller,
-            decoration: const InputDecoration(
-              labelText: 'Alasan Penolakan',
-              hintText: 'Mis. Dokumen legalitas belum jelas',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.of(dialogContext).pop(controller.text.trim()),
-              child: const Text('Tolak'),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (_) => const _TextInputDialog(
+        title: 'Tolak Pengajuan Verifikasi',
+        labelText: 'Alasan Penolakan',
+        hintText: 'Mis. Dokumen legalitas belum jelas',
+        confirmLabel: 'Tolak',
+      ),
+    );
     if (!mounted || reason == null || reason.isEmpty) return;
 
     final ok = await ref
@@ -173,6 +193,8 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
     final textTheme = theme.textTheme;
 
     final claims = ref.watch(currentClaimsProvider);
+    final effectiveDisplayName = ref.watch(effectiveDisplayNameProvider);
+    final hasCustomName = ref.watch(customDisplayNameProvider) != null;
     final isPartner = claims?.role == AppRole.donorPartner;
     final isVolunteer = claims?.role == AppRole.volunteer;
     final leaderboard = ref.watch(volunteerLeaderboardProvider);
@@ -221,15 +243,11 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
                 AppSurfaceCard(
                   child: Row(
                     children: [
-                      CircleAvatar(
-                        radius: 22,
-                        backgroundColor: colorScheme.primaryContainer,
-                        foregroundColor: colorScheme.onPrimaryContainer,
-                        child: Text(
-                          _avatarInitial(claims.displayName, claims.email),
-                          style: textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                      _ProfileAvatar(
+                        photoUrl: claims.photoUrl,
+                        initial: _avatarInitial(
+                          effectiveDisplayName,
+                          claims.email,
                         ),
                       ),
                       const SizedBox(width: AppSpacing.md),
@@ -237,14 +255,45 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              claims.displayName ?? 'Pengguna Surplus Share',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.titleSmall?.copyWith(
-                                color: colorScheme.onSurface,
-                                fontWeight: FontWeight.w600,
-                              ),
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    effectiveDisplayName ??
+                                        'Pengguna Surplus Share',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: textTheme.titleSmall?.copyWith(
+                                      color: colorScheme.onSurface,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  key: const Key('profile_edit_name_button'),
+                                  tooltip: 'Ubah nama tampilan',
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.only(left: 4),
+                                  constraints: const BoxConstraints(
+                                    minWidth: 28,
+                                    minHeight: 28,
+                                  ),
+                                  onPressed: () => _editDisplayNameDialog(
+                                    context,
+                                    ref,
+                                    currentName:
+                                        effectiveDisplayName ??
+                                        claims.displayName ??
+                                        '',
+                                    hasCustomName: hasCustomName,
+                                  ),
+                                  icon: Icon(
+                                    Icons.edit_outlined,
+                                    size: 16,
+                                    color: colorScheme.primary,
+                                  ),
+                                ),
+                              ],
                             ),
                             if (claims.email != null)
                               Text(
@@ -497,7 +546,7 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
                                           )
                                           .exportPartnerCsrPdf(
                                             organizationName:
-                                                claims?.displayName ??
+                                                effectiveDisplayName ??
                                                 'Mitra Surplus Share',
                                             periodStart: periodStart,
                                             periodEnd: now,
@@ -692,7 +741,7 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
                                   ? null
                                   : () => _exportVolunteerCert(
                                       ref,
-                                      claims?.displayName ??
+                                      effectiveDisplayName ??
                                           'Relawan Surplus Share',
                                     ),
                               icon: certState.isGenerating
@@ -982,6 +1031,134 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ProfileAvatar extends StatelessWidget {
+  const new({required this.photoUrl, required this.initial});
+
+  final String? photoUrl;
+  final String initial;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
+    final trimmed = photoUrl?.trim();
+    final hasValidUrl =
+        trimmed != null &&
+        trimmed.isNotEmpty &&
+        (trimmed.startsWith('https://') || trimmed.startsWith('http://'));
+
+    Widget fallback() => Text(
+      initial,
+      style: textTheme.titleMedium?.copyWith(
+        color: colorScheme.onPrimaryContainer,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cachePx = (44 * dpr).round().clamp(1, 256);
+
+    return CircleAvatar(
+      radius: 22,
+      backgroundColor: colorScheme.primaryContainer,
+      foregroundColor: colorScheme.onPrimaryContainer,
+      child: hasValidUrl
+          ? ClipOval(
+              child: Image.network(
+                trimmed,
+                width: 44,
+                height: 44,
+                cacheWidth: cachePx,
+                cacheHeight: cachePx,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => fallback(),
+              ),
+            )
+          : fallback(),
+    );
+  }
+}
+
+/// Dialog with its own [TextEditingController] lifecycle so the controller is
+/// disposed strictly after the dialog exit animation completes (preventing
+/// IME/focus freezes on Android).
+class _TextInputDialog extends StatefulWidget {
+  const new({
+    required this.title,
+    required this.labelText,
+    required this.hintText,
+    required this.confirmLabel,
+    this.initialValue = '',
+    this.maxLength,
+    this.inputKey,
+    this.confirmKey,
+    this.secondaryActionLabel,
+    this.secondaryActionResult,
+  });
+
+  final String title;
+  final String labelText;
+  final String hintText;
+  final String confirmLabel;
+  final String initialValue;
+  final int? maxLength;
+  final Key? inputKey;
+  final Key? confirmKey;
+  final String? secondaryActionLabel;
+  final String? secondaryActionResult;
+
+  @override
+  State<_TextInputDialog> createState() => _TextInputDialogState();
+}
+
+class _TextInputDialogState extends State<_TextInputDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialValue,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        key: widget.inputKey,
+        controller: _controller,
+        maxLength: widget.maxLength,
+        textCapitalization: TextCapitalization.words,
+        decoration: InputDecoration(
+          labelText: widget.labelText,
+          hintText: widget.hintText,
+        ),
+      ),
+      actions: [
+        if (widget.secondaryActionLabel != null &&
+            widget.secondaryActionResult != null)
+          TextButton(
+            onPressed: () =>
+                Navigator.of(context).pop(widget.secondaryActionResult),
+            child: Text(widget.secondaryActionLabel!),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          key: widget.confirmKey,
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: Text(widget.confirmLabel),
+        ),
+      ],
     );
   }
 }

@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:surplus_share/core/network/api_endpoints.dart';
 import 'package:surplus_share/core/network/api_response_parser.dart';
+import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/features/distribution/data/distribution_repository.dart';
 import 'package:surplus_share/features/distribution/domain/models/distribution_failure.dart';
 import 'package:surplus_share/features/distribution/domain/models/distribution_task.dart';
@@ -12,9 +13,19 @@ class RemoteDistributionRepository implements DistributionRepository {
   final Dio _dio;
 
   @override
-  Future<Either<DistributionFailure, List<DistributionTask>>> getTasks() async {
+  Future<Either<DistributionFailure, List<DistributionTask>>> getTasks({
+    AppRole? role,
+  }) async {
+    final endpoint = switch (role) {
+      AppRole.donorPartner => ApiEndpoints.ownDistributions,
+      AppRole.verifiedRecipient => ApiEndpoints.incomingDistributions,
+      AppRole.volunteer ||
+      AppRole.admin ||
+      AppRole.consumer ||
+      null => ApiEndpoints.myDistributions,
+    };
     try {
-      final response = await _dio.get<dynamic>(ApiEndpoints.distributions);
+      final response = await _dio.get<dynamic>(endpoint);
       final rawList = ApiResponseParser.unwrapList(response.data);
       return right(
         List<DistributionTask>.unmodifiable([
@@ -35,17 +46,9 @@ class RemoteDistributionRepository implements DistributionRepository {
     return _postSingle(
       ApiEndpoints.distributions,
       data: <String, dynamic>{
-        'listing_id': input.listingId,
-        'listing_title': input.listingTitle,
-        'partner_id': input.partnerId,
-        'partner_name': input.partnerName,
-        'store_address': input.storeAddress,
-        'store_location': input.storeLocation.toJson(),
-        'recipient_id': input.recipientId,
-        'recipient_name': input.recipientName,
-        'recipient_address': input.recipientAddress,
-        'recipient_location': input.recipientLocation.toJson(),
-        'portions': input.portions,
+        'listingId': input.listingId,
+        'recipientId': input.recipientId,
+        'qty': input.portions,
       },
     );
   }
@@ -65,10 +68,7 @@ class RemoteDistributionRepository implements DistributionRepository {
     required String volunteerId,
     required String pin,
   }) {
-    return _postSingle(
-      ApiEndpoints.pickupDistribution(taskId),
-      data: <String, dynamic>{'pin': pin.trim()},
-    );
+    return _postSingle(ApiEndpoints.pickupDistribution(taskId));
   }
 
   @override
@@ -77,10 +77,7 @@ class RemoteDistributionRepository implements DistributionRepository {
     required String volunteerId,
     required String pin,
   }) {
-    return _postSingle(
-      ApiEndpoints.deliverDistribution(taskId),
-      data: <String, dynamic>{'pin': pin.trim()},
-    );
+    return _postSingle(ApiEndpoints.deliverDistribution(taskId));
   }
 
   @override
@@ -88,8 +85,13 @@ class RemoteDistributionRepository implements DistributionRepository {
     required String taskId,
     required String recipientId,
     required String recipientName,
-  }) {
-    return _postSingle(ApiEndpoints.selfPickupDistribution(taskId));
+  }) async {
+    // Self-pickup donations run through POST /reservations per Backend SPEC.
+    return left(
+      const DistributionValidationFailure(
+        'Pengambilan sendiri donasi diproses melalui menu Reservasi.',
+      ),
+    );
   }
 
   @override
@@ -97,10 +99,11 @@ class RemoteDistributionRepository implements DistributionRepository {
     required String taskId,
     required String recipientId,
     required String pin,
-  }) {
-    return _postSingle(
-      ApiEndpoints.completeSelfPickupDistribution(taskId),
-      data: <String, dynamic>{'pin': pin.trim()},
+  }) async {
+    return left(
+      const DistributionValidationFailure(
+        'Pengambilan sendiri donasi diproses melalui menu Reservasi.',
+      ),
     );
   }
 

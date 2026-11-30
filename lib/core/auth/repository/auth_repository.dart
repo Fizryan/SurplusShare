@@ -5,6 +5,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:surplus_share/core/auth/google/google_auth_client.dart';
 import 'package:surplus_share/core/auth/models/auth_failure.dart';
 import 'package:surplus_share/core/auth/models/auth_tokens.dart';
+import 'package:surplus_share/core/auth/models/jwt_claims.dart';
 import 'package:surplus_share/core/auth/storage/token_storage.dart';
 import 'package:surplus_share/core/network/api_endpoints.dart';
 import 'package:surplus_share/core/network/api_response_parser.dart';
@@ -42,13 +43,7 @@ class AuthRepositoryImpl implements AuthRepository {
       final credential = await _googleAuthClient.signIn();
       final response = await _dio.post<Map<String, dynamic>>(
         ApiEndpoints.googleAuth,
-        data: <String, dynamic>{
-          'id_token': credential.idToken,
-          if (credential.googleId != null) 'google_id': credential.googleId,
-          'email': credential.email,
-          if (credential.displayName != null) 'name': credential.displayName,
-          if (credential.photoUrl != null) 'picture': credential.photoUrl,
-        },
+        data: <String, dynamic>{'idToken': credential.idToken},
       );
 
       final data = response.data;
@@ -106,14 +101,65 @@ class AuthRepositoryImpl implements AuthRepository {
 
   @override
   Future<Either<AuthFailure, AuthTokens?>> restoreSession() async {
+    AuthTokens? stored;
     try {
-      final tokens = await _tokenStorage.getTokens();
-      return right(tokens);
+      stored = await _tokenStorage.getTokens();
+      if (stored == null) return right(null);
+
+      final response = await _dio.get<Map<String, dynamic>>(
+        ApiEndpoints.me,
+        options: Options(
+          headers: <String, dynamic>{
+            'Authorization': 'Bearer ${stored.accessToken}',
+          },
+        ),
+      );
+
+      final data = response.data;
+      if (data == null) {
+        return right(stored);
+      }
+
+      final claims = JwtClaims.fromSessionUserJson(data);
+      final hydrated = stored.copyWith(claims: claims);
+      if (claims != null) {
+        await _tokenStorage.saveTokens(hydrated);
+      }
+      return right(hydrated);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401) {
+        await _tokenStorage.clearTokens();
+        return left(_mapDioException(e));
+      }
+      final cachedClaims =
+          stored?.claims ??
+          (stored != null ? JwtClaims.tryParse(stored.accessToken) : null);
+      if (stored != null &&
+          cachedClaims != null &&
+          !cachedClaims.isExpired &&
+          _isTransientNetworkError(e)) {
+        return right(stored.copyWith(claims: cachedClaims));
+      }
+      return left(_mapDioException(e));
     } on PlatformException catch (e) {
       return left(StorageFailure(e.message ?? 'Gagal membaca sesi tersimpan.'));
     } on Object catch (e) {
       return left(UnknownFailure(e.toString()));
     }
+  }
+
+  static bool _isTransientNetworkError(DioException e) {
+    return switch (e.type) {
+      DioExceptionType.connectionTimeout ||
+      DioExceptionType.sendTimeout ||
+      DioExceptionType.receiveTimeout ||
+      DioExceptionType.connectionError ||
+      DioExceptionType.unknown => true,
+      DioExceptionType.badCertificate ||
+      DioExceptionType.badResponse ||
+      DioExceptionType.cancel ||
+      DioExceptionType.transformTimeout => false,
+    };
   }
 
   AuthFailure _mapDioException(DioException e) {

@@ -71,28 +71,24 @@ void main() {
       expect(items.first.id, 'lst-1');
       expect(items.first.channel, ListingChannel.discount);
 
-      when(
-        () => dio.post<dynamic>(
-          ApiEndpoints.claimListingStock('lst-1'),
-          data: {'quantity': 10},
-        ),
-      ).thenThrow(
-        DioException(
-          requestOptions: RequestOptions(
-            path: ApiEndpoints.claimListingStock('lst-1'),
-          ),
-          response: Response<dynamic>(
-            requestOptions: RequestOptions(
-              path: ApiEndpoints.claimListingStock('lst-1'),
+      when(() => dio.post<dynamic>(ApiEndpoints.closeListing('lst-1')))
+          .thenThrow(
+            DioException(
+              requestOptions: RequestOptions(
+                path: ApiEndpoints.closeListing('lst-1'),
+              ),
+              response: Response<dynamic>(
+                requestOptions: RequestOptions(
+                  path: ApiEndpoints.closeListing('lst-1'),
+                ),
+                statusCode: 409,
+                data: {'code': 'INSUFFICIENT_STOCK', 'message': 'Stok habis'},
+              ),
+              type: DioExceptionType.badResponse,
             ),
-            statusCode: 409,
-            data: {'code': 'INSUFFICIENT_STOCK', 'message': 'Stok habis'},
-          ),
-          type: DioExceptionType.badResponse,
-        ),
-      );
+          );
 
-      final conflict = await repo.claimStock(listingId: 'lst-1', quantity: 10);
+      final conflict = await repo.closeListing(listingId: 'lst-1');
       expect(conflict.isLeft(), isTrue);
       conflict.fold(
         (f) => expect(f, isA<InsufficientStockFailure>()),
@@ -138,21 +134,21 @@ void main() {
       expect(quota.isRight(), isTrue);
       expect(quota.getOrElse((_) => throw StateError('')).remaining, 25);
 
-      when(() => dio.get<dynamic>(ApiEndpoints.pendingKycApplications))
-          .thenThrow(
-            DioException(
-              requestOptions: RequestOptions(
-                path: ApiEndpoints.pendingKycApplications,
-              ),
-              response: Response<dynamic>(
-                requestOptions: RequestOptions(
-                  path: ApiEndpoints.pendingKycApplications,
-                ),
-                statusCode: 403,
-              ),
-              type: DioExceptionType.badResponse,
-            ),
-          );
+      when(
+        () => dio.get<dynamic>(
+          ApiEndpoints.kyc,
+          queryParameters: {'status': 'pending'},
+        ),
+      ).thenThrow(
+        DioException(
+          requestOptions: RequestOptions(path: ApiEndpoints.kyc),
+          response: Response<dynamic>(
+            requestOptions: RequestOptions(path: ApiEndpoints.kyc),
+            statusCode: 403,
+          ),
+          type: DioExceptionType.badResponse,
+        ),
+      );
       final denied = await repo.getPendingApplications();
       denied.fold(
         (f) => expect(f, isA<KycPermissionDeniedFailure>()),
@@ -164,9 +160,9 @@ void main() {
   group('RemoteReservationRepository', () {
     test('parses reservation list and maps 423 PIN_LOCKED', () async {
       final repo = RemoteReservationRepository(dio: dio);
-      when(() => dio.get<dynamic>(ApiEndpoints.myReservations)).thenAnswer(
+      when(() => dio.get<dynamic>(ApiEndpoints.reservations)).thenAnswer(
         (_) async => Response<dynamic>(
-          requestOptions: RequestOptions(path: ApiEndpoints.myReservations),
+          requestOptions: RequestOptions(path: ApiEndpoints.reservations),
           statusCode: 200,
           data: {
             'data': [

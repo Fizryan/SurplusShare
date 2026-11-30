@@ -451,6 +451,11 @@ class _ListingCountdownChip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Avoid 1-second ticker subscriptions when this tab is hidden off-screen
+    // inside IndexedStack.
+    if (!TickerMode.valuesOf(context).enabled) {
+      return const SizedBox.shrink();
+    }
     final countdown = ref.watch(listingCountdownProvider(listingId));
     if (countdown == null) return const SizedBox.shrink();
 

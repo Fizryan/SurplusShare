@@ -55,6 +55,7 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
   bool _showHygieneError = false;
   bool _isUploadingPhoto = false;
   String? _imageUrl;
+  String? _imageKey;
   String? _selectedRecipientId;
 
   bool get _isEditMode => widget.existingListing != null;
@@ -75,6 +76,7 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
       _qtyController.text = '${existing.remainingQuantity}';
       _channel = existing.channel;
       _imageUrl = existing.imageUrl;
+      _imageKey = existing.imageKey;
       if (existing.discountFormat != null) {
         _format = existing.discountFormat!;
       }
@@ -174,9 +176,12 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
     setState(() => _isUploadingPhoto = false);
     result.fold(
       (failure) => ref.read(snackbarServiceProvider).showError(failure.message),
-      (pathOrUrl) {
-        if (pathOrUrl != null) {
-          setState(() => _imageUrl = pathOrUrl);
+      (uploaded) {
+        if (uploaded != null) {
+          setState(() {
+            _imageUrl = uploaded.previewPathOrUrl;
+            _imageKey = uploaded.imageKey;
+          });
         }
       },
     );
@@ -345,6 +350,7 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
               remainingQuantity: qty,
               pickupStart: pickupStart,
               pickupEnd: pickupEnd,
+              imageKey: _imageKey,
               imageUrl: _imageUrl,
               foodSafety: safety,
             ),
@@ -379,6 +385,7 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
       pickupEnd: pickupEnd,
       location: storeLocation.point,
       address: storeLocation.address,
+      imageKey: _imageKey,
       imageUrl: _imageUrl,
       foodSafety: safety,
     );

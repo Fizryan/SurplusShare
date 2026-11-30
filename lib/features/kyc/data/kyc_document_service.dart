@@ -1,13 +1,17 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:surplus_share/core/network/api_endpoints.dart';
 import 'package:surplus_share/core/network/api_response_parser.dart';
+import 'package:surplus_share/core/network/r2_presigned_uploader.dart';
 import 'package:surplus_share/features/kyc/domain/models/kyc_document.dart';
 import 'package:surplus_share/features/kyc/domain/models/kyc_failure.dart';
 
-/// Picks and uploads KYC verification documents (`POST /kyc/documents`).
+/// Picks and uploads KYC verification documents via 2-step R2 presign
+/// (`POST /kyc/documents/presign` -> `PUT uploadUrl`).
 abstract interface class KycDocumentService {
   Future<Either<KycFailure, KycDocument?>> pickAndUpload({
     required KycDocumentType type,
@@ -24,10 +28,11 @@ abstract interface class KycDocumentService {
 }
 
 class RemoteKycDocumentService implements KycDocumentService {
-  new({required this._dio, ImagePicker? picker})
-    : _picker = picker ?? ImagePicker();
+  new({required Dio dio, required Dio uploadDio, ImagePicker? picker})
+    : _uploader = R2PresignedUploader(apiDio: dio, uploadDio: uploadDio),
+      _picker = picker ?? ImagePicker();
 
-  final Dio _dio;
+  final R2PresignedUploader _uploader;
   final ImagePicker _picker;
 
   @override
@@ -75,17 +80,22 @@ class RemoteKycDocumentService implements KycDocumentService {
     }
 
     try {
-      final formData = FormData.fromMap(<String, dynamic>{
-        'type': type.name,
-        'file': await MultipartFile.fromFile(filePath, filename: safeFileName),
-      });
-      final response = await _dio.post<dynamic>(
-        ApiEndpoints.uploadKycDocument,
-        data: formData,
-        options: Options(contentType: Headers.multipartFormDataContentType),
+      final bytes = await File(filePath).readAsBytes();
+      final key = await _uploader.upload(
+        presignEndpoint: ApiEndpoints.presignKycDocument,
+        mimeType: mimeType,
+        bytes: bytes,
       );
+
       return right(
-        KycDocument.fromJson(ApiResponseParser.unwrapMap(response.data)),
+        KycDocument(
+          type: type,
+          fileName: safeFileName,
+          filePath: key,
+          r2Key: key,
+          mimeType: mimeType,
+          fileSizeBytes: bytes.length,
+        ),
       );
     } on DioException catch (e) {
       final status = e.response?.statusCode;

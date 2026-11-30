@@ -16,6 +16,10 @@ abstract interface class ListingRepository {
     ListingChannel? channel,
   });
 
+  Future<Either<ListingFailure, List<SurplusListing>>> getMyListings();
+
+  Future<Either<ListingFailure, SurplusListing>> getListingById(String id);
+
   Future<Either<ListingFailure, SurplusListing>> createListing(
     CreateListingInput input,
   );
@@ -76,6 +80,22 @@ class InMemoryListingRepository implements ListingRepository {
             _items.where((item) => item.channel == channel),
           );
     return right(result);
+  }
+
+  @override
+  Future<Either<ListingFailure, List<SurplusListing>>> getMyListings() async {
+    _expireStaleListings();
+    return right(List<SurplusListing>.unmodifiable(_items));
+  }
+
+  @override
+  Future<Either<ListingFailure, SurplusListing>> getListingById(
+    String id,
+  ) async {
+    _expireStaleListings();
+    final index = _items.indexWhere((item) => item.id == id);
+    if (index == -1) return left(const ListingNotFoundFailure());
+    return right(_items[index]);
   }
 
   @override

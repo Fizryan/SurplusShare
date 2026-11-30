@@ -14,7 +14,8 @@ class PaymentSession {
   factory fromJson(Map<String, dynamic> json) {
     final rawMethod = json['method'] as String? ?? '';
     final checkoutUrl = Uri.parse(
-      (json['checkout_url'] ?? json['checkoutUrl']) as String,
+      (json['paymentUrl'] ?? json['checkout_url'] ?? json['checkoutUrl'])
+          as String,
     );
     if (checkoutUrl.scheme != 'https' || checkoutUrl.host.isEmpty) {
       throw const FormatException(

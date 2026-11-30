@@ -1,7 +1,28 @@
 import 'package:flutter/foundation.dart';
 import 'package:surplus_share/features/location/domain/models/geo_point.dart';
 
-enum DistributionStatus { open, accepted, pickedUp, delivered, cancelled }
+enum DistributionStatus {
+  open('open'),
+  accepted('accepted'),
+  pickedUp('pickedup'),
+  delivered('delivered'),
+  cancelled('cancelled');
+
+  new(this.apiValue);
+
+  final String apiValue;
+
+  static DistributionStatus fromApiValue(String? raw) {
+    final normalized = raw?.trim().toLowerCase();
+    return switch (normalized) {
+      'accepted' => DistributionStatus.accepted,
+      'pickedup' || 'picked_up' => DistributionStatus.pickedUp,
+      'delivered' => DistributionStatus.delivered,
+      'cancelled' => DistributionStatus.cancelled,
+      _ => DistributionStatus.open,
+    };
+  }
+}
 
 @immutable
 class CreateDistributionInput {
@@ -85,43 +106,63 @@ class DistributionTask {
 
   factory fromJson(Map<String, dynamic> json) {
     final statusName = json['status'] as String?;
-    final id = json['id'] as String;
-    final rawCode =
-        json['order_code'] as String? ?? json['orderCode'] as String?;
+    final id = json['id'] as String? ?? '';
+    final rawCode = (json['orderCode'] ?? json['order_code']) as String?;
+    final rawStoreLoc = json['storeLocation'] ?? json['store_location'];
+    final rawRecipientLoc =
+        json['recipientLocation'] ?? json['recipient_location'];
+    const fallbackPoint = GeoPoint(latitude: 0, longitude: 0);
+
     return DistributionTask(
       id: id,
       orderCode: rawCode != null && rawCode.trim().isNotEmpty
           ? rawCode.trim()
           : deriveOrderCode(id),
-      isSelfPickup: json['is_self_pickup'] as bool? ?? false,
-      listingId: json['listing_id'] as String,
-      listingTitle: json['listing_title'] as String,
-      partnerId: json['partner_id'] as String,
-      partnerName: json['partner_name'] as String,
-      storeAddress: json['store_address'] as String,
-      storeLocation: GeoPoint.fromJson(
-        Map<String, dynamic>.from(json['store_location'] as Map),
+      isSelfPickup: (json['isSelfPickup'] ?? json['is_self_pickup']) == true,
+      listingId: (json['listingId'] ?? json['listing_id']) as String? ?? '',
+      listingTitle:
+          (json['listingTitle'] ?? json['listing_title']) as String? ?? '',
+      partnerId: (json['partnerId'] ?? json['partner_id']) as String? ?? '',
+      partnerName:
+          (json['partnerName'] ?? json['partner_name']) as String? ?? '',
+      storeAddress:
+          (json['storeAddress'] ?? json['store_address']) as String? ?? '',
+      storeLocation: rawStoreLoc is Map
+          ? GeoPoint.fromJson(Map<String, dynamic>.from(rawStoreLoc))
+          : fallbackPoint,
+      recipientId:
+          (json['recipientId'] ?? json['recipient_id']) as String? ?? '',
+      recipientName:
+          (json['recipientName'] ?? json['recipient_name']) as String? ?? '',
+      recipientAddress:
+          (json['recipientAddress'] ?? json['recipient_address']) as String? ??
+          '',
+      recipientLocation: rawRecipientLoc is Map
+          ? GeoPoint.fromJson(Map<String, dynamic>.from(rawRecipientLoc))
+          : fallbackPoint,
+      portions: ((json['qty'] ?? json['portions']) as num?)?.toInt() ?? 1,
+      status: DistributionStatus.fromApiValue(statusName),
+      createdAt: DateTime.parse(
+        (json['createdAt'] ?? json['created_at']) as String,
+      ).toUtc(),
+      volunteerId: (json['volunteerId'] ?? json['volunteer_id']) as String?,
+      volunteerName:
+          (json['volunteerName'] ?? json['volunteer_name']) as String?,
+      pickupPin: (json['pickupPin'] ?? json['pickup_pin']) as String?,
+      deliveryPin: (json['deliveryPin'] ?? json['delivery_pin']) as String?,
+      failedPinAttempts:
+          ((json['failedPinAttempts'] ?? json['failed_pin_attempts']) as num?)
+              ?.toInt() ??
+          0,
+      acceptedAt: _parseOptionalDate(
+        (json['acceptedAt'] ?? json['accepted_at']) as String?,
       ),
-      recipientId: json['recipient_id'] as String,
-      recipientName: json['recipient_name'] as String,
-      recipientAddress: json['recipient_address'] as String,
-      recipientLocation: GeoPoint.fromJson(
-        Map<String, dynamic>.from(json['recipient_location'] as Map),
+      pickedUpAt: _parseOptionalDate(
+        (json['pickedUpAt'] ?? json['picked_up_at']) as String?,
       ),
-      portions: (json['portions'] as num).toInt(),
-      status: DistributionStatus.values.firstWhere(
-        (s) => s.name == statusName,
-        orElse: () => DistributionStatus.open,
+      deliveredAt: _parseOptionalDate(
+        (json['deliveredAt'] ?? json['delivered_at']) as String?,
       ),
-      createdAt: DateTime.parse(json['created_at'] as String).toUtc(),
-      volunteerId: json['volunteer_id'] as String?,
-      volunteerName: json['volunteer_name'] as String?,
-      pickupPin: json['pickup_pin'] as String?,
-      deliveryPin: json['delivery_pin'] as String?,
-      failedPinAttempts: (json['failed_pin_attempts'] as num?)?.toInt() ?? 0,
-      acceptedAt: _parseOptionalDate(json['accepted_at'] as String?),
-      pickedUpAt: _parseOptionalDate(json['picked_up_at'] as String?),
-      deliveredAt: _parseOptionalDate(json['delivered_at'] as String?),
     );
   }
 

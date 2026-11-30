@@ -74,6 +74,7 @@ class ExploreScreen extends ConsumerStatefulWidget {
 
 class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   final _scrollController = ScrollController();
+  double? _draggingRadiusKm;
 
   @override
   void dispose() {
@@ -118,6 +119,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     final permissions = ref.watch(currentPermissionProvider);
     final currentUserId = ref.watch(currentUserIdProvider);
     final locNotifier = ref.read(locationNotifierProvider.notifier);
+
+    final effectiveRadiusKm = _draggingRadiusKm ?? radiusKm;
+    final radiusLabel = '${effectiveRadiusKm.toStringAsFixed(1)} km';
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
@@ -166,165 +170,215 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                 await locNotifier.refreshLocation();
               }
             },
-            child: ListView(
+            child: CustomScrollView(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              children: [
-                if (failure != null) ...[
-                  AppErrorBanner(
-                    message: failure.message,
-                    onRetry: switch (failure) {
-                      LocationServiceDisabledFailure() =>
-                        locNotifier.openLocationSettings,
-                      LocationPermissionDeniedForeverFailure() =>
-                        locNotifier.openAppSettings,
-                      _ => isLocating ? null : locNotifier.refreshLocation,
-                    },
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.lg,
+                    AppSpacing.lg,
+                    0,
                   ),
-                  const SizedBox(height: AppSpacing.md),
-                ],
-                if (currentLocation != null) ...[
-                  NearbyMapCard(
-                    userLocation: currentLocation,
-                    radiusKm: radiusKm,
-                    nearbyListings: nearby,
-                    enableNetworkTiles: widget.enableNetworkTiles,
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                ] else
-                  AppSurfaceCard(
+                  sliver: SliverToBoxAdapter(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.location_off_outlined,
-                              color: colorScheme.primary,
-                            ),
-                            const SizedBox(width: AppSpacing.md),
-                            Expanded(
-                              child: Text(
-                                'Aktifkan GPS atau pilih area manual untuk '
-                                'melihat peta dan stok surplus dalam radius '
-                                '1–3 km.',
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: colorScheme.onSurfaceVariant,
+                        if (failure != null) ...[
+                          AppErrorBanner(
+                            message: failure.message,
+                            onRetry: switch (failure) {
+                              LocationServiceDisabledFailure() =>
+                                locNotifier.openLocationSettings,
+                              LocationPermissionDeniedForeverFailure() =>
+                                locNotifier.openAppSettings,
+                              _ =>
+                                isLocating ? null : locNotifier.refreshLocation,
+                            },
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                        ],
+                        if (currentLocation != null) ...[
+                          NearbyMapCard(
+                            userLocation: currentLocation,
+                            radiusKm: radiusKm,
+                            nearbyListings: nearby,
+                            enableNetworkTiles: widget.enableNetworkTiles,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                        ] else
+                          AppSurfaceCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.location_off_outlined,
+                                      color: colorScheme.primary,
+                                    ),
+                                    const SizedBox(width: AppSpacing.md),
+                                    Expanded(
+                                      child: Text(
+                                        'Aktifkan GPS atau pilih area manual '
+                                        'untuk melihat peta dan stok surplus '
+                                        'dalam radius 1–3 km.',
+                                        style: textTheme.bodySmall?.copyWith(
+                                          color: colorScheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
+                                const SizedBox(height: AppSpacing.md),
+                                Wrap(
+                                  spacing: AppSpacing.sm,
+                                  runSpacing: AppSpacing.sm,
+                                  alignment: WrapAlignment.end,
+                                  children: [
+                                    OutlinedButton.icon(
+                                      key: const Key('explore_pick_area_cta'),
+                                      onPressed: () =>
+                                          _showAreaPickerSheet(context),
+                                      icon: const Icon(
+                                        Icons.location_city_outlined,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Pilih Area'),
+                                    ),
+                                    FilledButton.icon(
+                                      onPressed: isLocating
+                                          ? null
+                                          : locNotifier.refreshLocation,
+                                      style: FilledButton.styleFrom(
+                                        minimumSize: const Size(0, 40),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.my_location_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Cari GPS'),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
+                          ),
                         const SizedBox(height: AppSpacing.md),
-                        Wrap(
-                          spacing: AppSpacing.sm,
-                          runSpacing: AppSpacing.sm,
-                          alignment: WrapAlignment.end,
-                          children: [
-                            OutlinedButton.icon(
-                              key: const Key('explore_pick_area_cta'),
-                              onPressed: () => _showAreaPickerSheet(context),
-                              icon: const Icon(
-                                Icons.location_city_outlined,
-                                size: 18,
+                        AppSurfaceCard(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.lg,
+                            vertical: AppSpacing.md,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Radius Pencarian & Notifikasi',
+                                      style: textTheme.labelLarge?.copyWith(
+                                        color: colorScheme.onSurface,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    radiusLabel,
+                                    style: textTheme.labelLarge?.copyWith(
+                                      color: colorScheme.primary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              label: const Text('Pilih Area'),
-                            ),
-                            FilledButton.icon(
-                              onPressed: isLocating
-                                  ? null
-                                  : locNotifier.refreshLocation,
-                              style: FilledButton.styleFrom(
-                                minimumSize: const Size(0, 40),
+                              Slider(
+                                key: const Key('explore_radius_slider'),
+                                value: effectiveRadiusKm,
+                                min: RadiusNotificationPolicy.minRadiusKm,
+                                max: RadiusNotificationPolicy.maxRadiusKm,
+                                divisions: 4,
+                                label: radiusLabel,
+                                onChanged: (v) =>
+                                    setState(() => _draggingRadiusKm = v),
+                                onChangeEnd: (v) {
+                                  setState(() => _draggingRadiusKm = null);
+                                  unawaited(
+                                    locNotifier.setNotificationRadius(v),
+                                  );
+                                },
                               ),
-                              icon: const Icon(
-                                Icons.my_location_rounded,
-                                size: 18,
-                              ),
-                              label: const Text('Cari GPS'),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
+                        const SizedBox(height: AppSpacing.lg),
                       ],
                     ),
                   ),
-                const SizedBox(height: AppSpacing.md),
-                AppSurfaceCard(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.lg,
-                    vertical: AppSpacing.md,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Radius Pencarian & Notifikasi',
-                              style: textTheme.labelLarge?.copyWith(
-                                color: colorScheme.onSurface,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            '${radiusKm.toStringAsFixed(1)} km',
-                            style: textTheme.labelLarge?.copyWith(
-                              color: colorScheme.primary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                      Slider(
-                        key: const Key('explore_radius_slider'),
-                        value: radiusKm,
-                        min: RadiusNotificationPolicy.minRadiusKm,
-                        max: RadiusNotificationPolicy.maxRadiusKm,
-                        divisions: 4,
-                        label: '${radiusKm.toStringAsFixed(1)} km',
-                        onChanged: locNotifier.setNotificationRadius,
-                      ),
-                    ],
-                  ),
                 ),
-                const SizedBox(height: AppSpacing.lg),
                 if (nearby.isEmpty)
-                  AppEmptyState(
-                    icon: Icons.explore_outlined,
-                    title: 'Belum Ada Toko di Radius Ini',
-                    subtitle:
-                        'Perbesar radius hingga 3 km, perbarui GPS, atau pilih '
-                        'area lain.',
-                    action: OutlinedButton.icon(
-                      onPressed: () => _showAreaPickerSheet(context),
-                      icon: const Icon(Icons.location_city_outlined, size: 18),
-                      label: const Text('Pilih Area'),
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.lg,
+                      0,
+                      AppSpacing.lg,
+                      AppSpacing.lg,
+                    ),
+                    sliver: SliverToBoxAdapter(
+                      child: AppEmptyState(
+                        icon: Icons.explore_outlined,
+                        title: 'Belum Ada Toko di Radius Ini',
+                        subtitle:
+                            'Perbesar radius hingga 3 km, perbarui GPS, atau '
+                            'pilih area lain.',
+                        action: OutlinedButton.icon(
+                          onPressed: () => _showAreaPickerSheet(context),
+                          icon: const Icon(
+                            Icons.location_city_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('Pilih Area'),
+                        ),
+                      ),
                     ),
                   )
                 else
-                  for (final entry in nearby) ...[
-                    ListingCard(
-                      listing: entry.listing,
-                      distanceLabel: entry.formattedDistance,
-                      isFavoritePartner: entry.isFavoritePartner,
-                      onToggleFavorite: () => locNotifier.toggleFavoritePartner(
-                        entry.listing.partnerId,
-                      ),
-                      onAction:
-                          ListingAccessPolicy.canClaimChannel(
-                            entry.listing,
-                            permissions,
-                            currentUserId: currentUserId,
-                          )
-                          ? () => showBookListingSheet(context, entry.listing)
-                          : null,
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.lg,
+                      0,
+                      AppSpacing.lg,
+                      AppSpacing.lg,
                     ),
-                    const SizedBox(height: AppSpacing.md),
-                  ],
+                    sliver: SliverList.separated(
+                      itemCount: nearby.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: AppSpacing.md),
+                      itemBuilder: (context, index) {
+                        final entry = nearby[index];
+                        return ListingCard(
+                          listing: entry.listing,
+                          distanceLabel: entry.formattedDistance,
+                          isFavoritePartner: entry.isFavoritePartner,
+                          onToggleFavorite: () => locNotifier
+                              .toggleFavoritePartner(entry.listing.partnerId),
+                          onAction:
+                              ListingAccessPolicy.canClaimChannel(
+                                entry.listing,
+                                permissions,
+                                currentUserId: currentUserId,
+                              )
+                              ? () =>
+                                    showBookListingSheet(context, entry.listing)
+                              : null,
+                        );
+                      },
+                    ),
+                  ),
               ],
             ),
           ),

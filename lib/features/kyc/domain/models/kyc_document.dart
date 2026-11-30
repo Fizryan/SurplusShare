@@ -1,10 +1,27 @@
 import 'package:flutter/foundation.dart';
 
 enum KycDocumentType {
-  legalCertificate,
-  officialRecommendationLetter,
-  representativeIdCard,
-  operationalPhoto,
+  legalCertificate('businessLegality'),
+  officialRecommendationLetter('businessLegality'),
+  representativeIdCard('holderId'),
+  operationalPhoto('businessLegality');
+
+  new(this.apiValue);
+
+  final String apiValue;
+
+  static KycDocumentType fromApiValue(String? raw) {
+    final normalized = raw?.trim().toLowerCase();
+    return switch (normalized) {
+      'holderid' ||
+      'holder_id' ||
+      'representativeidcard' => KycDocumentType.representativeIdCard,
+      'officialrecommendationletter' =>
+        KycDocumentType.officialRecommendationLetter,
+      'operationalphoto' => KycDocumentType.operationalPhoto,
+      _ => KycDocumentType.legalCertificate,
+    };
+  }
 }
 
 @immutable
@@ -15,23 +32,31 @@ class KycDocument {
     required this.filePath,
     required this.mimeType,
     required this.fileSizeBytes,
+    this.id,
+    this.r2Key,
+    this.url,
   });
 
   factory fromJson(Map<String, dynamic> json) {
-    final rawType = json['type'] as String? ?? '';
+    final rawType = (json['docType'] ?? json['type']) as String?;
+    final r2Key = (json['r2Key'] ?? json['r2_key']) as String?;
+    final filePath =
+        (json['filePath'] ?? json['file_path'] ?? r2Key) as String? ?? '';
+    final fileName =
+        (json['fileName'] ?? json['file_name'] ?? r2Key) as String? ?? '';
     return KycDocument(
-      type: KycDocumentType.values.firstWhere(
-        (e) => e.name == rawType,
-        orElse: () => KycDocumentType.legalCertificate,
-      ),
-      fileName:
-          json['file_name'] as String? ?? json['fileName'] as String? ?? '',
-      filePath:
-          json['file_path'] as String? ?? json['filePath'] as String? ?? '',
-      mimeType:
-          json['mime_type'] as String? ?? json['mimeType'] as String? ?? '',
+      id: json['id'] as String?,
+      r2Key: r2Key,
+      url: json['url'] as String?,
+      type: KycDocumentType.fromApiValue(rawType),
+      fileName: fileName,
+      filePath: filePath,
+      mimeType: (json['mimeType'] ?? json['mime_type']) as String? ?? '',
       fileSizeBytes:
-          (json['file_size_bytes'] as num? ?? json['fileSizeBytes'] as num?)
+          ((json['sizeBytes'] ??
+                      json['fileSizeBytes'] ??
+                      json['file_size_bytes'])
+                  as num?)
               ?.toInt() ??
           0,
     );
@@ -45,6 +70,9 @@ class KycDocument {
     'image/webp',
   };
 
+  final String? id;
+  final String? r2Key;
+  final String? url;
   final KycDocumentType type;
   final String fileName;
   final String filePath;
@@ -52,9 +80,13 @@ class KycDocument {
   final int fileSizeBytes;
 
   Map<String, dynamic> toJson() => {
+    if (id != null) 'id': id,
     'type': type.name,
+    'docType': type.apiValue,
     'file_name': fileName,
     'file_path': filePath,
+    if (r2Key != null) 'r2Key': r2Key,
+    if (url != null) 'url': url,
     'mime_type': mimeType,
     'file_size_bytes': fileSizeBytes,
   };
@@ -81,6 +113,9 @@ class KycDocument {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     return other is KycDocument &&
+        other.id == id &&
+        other.r2Key == r2Key &&
+        other.url == url &&
         other.type == type &&
         other.fileName == fileName &&
         other.filePath == filePath &&
@@ -89,6 +124,14 @@ class KycDocument {
   }
 
   @override
-  int get hashCode =>
-      Object.hash(type, fileName, filePath, mimeType, fileSizeBytes);
+  int get hashCode => Object.hash(
+    id,
+    r2Key,
+    url,
+    type,
+    fileName,
+    filePath,
+    mimeType,
+    fileSizeBytes,
+  );
 }

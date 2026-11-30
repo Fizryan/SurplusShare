@@ -9,7 +9,7 @@ typedef SessionExpiredCallback = FutureOr<void> Function();
 /// the local session on `401 Unauthorized` so the user re-authenticates via
 /// Google Sign-In.
 class AuthInterceptor extends Interceptor {
-  const new({required this._tokenStorage, this._onSessionExpired});
+  new({required this._tokenStorage, this._onSessionExpired});
 
   static const skipAuthKey = 'skip_auth';
   static const _authHeader = 'Authorization';
@@ -17,6 +17,7 @@ class AuthInterceptor extends Interceptor {
 
   final TokenStorage _tokenStorage;
   final SessionExpiredCallback? _onSessionExpired;
+  Future<void>? _expiringSession;
 
   @override
   Future<void> onRequest(
@@ -48,14 +49,22 @@ class AuthInterceptor extends Interceptor {
   ) async {
     if (err.response?.statusCode == 401 &&
         err.requestOptions.extra[skipAuthKey] != true) {
+      await (_expiringSession ??= _expireOnce());
+    }
+
+    handler.next(err);
+  }
+
+  Future<void> _expireOnce() async {
+    try {
       try {
         await _tokenStorage.clearTokens();
       } on Object {
         // Still notify session expiration even if storage clear fails.
       }
       await _onSessionExpired?.call();
+    } finally {
+      _expiringSession = null;
     }
-
-    handler.next(err);
   }
 }

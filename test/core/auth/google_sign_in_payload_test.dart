@@ -4,7 +4,6 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:surplus_share/core/auth/google/google_auth_client.dart';
 import 'package:surplus_share/core/auth/models/auth_failure.dart';
-import 'package:surplus_share/core/auth/models/auth_tokens.dart';
 import 'package:surplus_share/core/auth/repository/auth_repository.dart';
 import 'package:surplus_share/core/network/api_endpoints.dart';
 
@@ -72,8 +71,16 @@ void main() {
           requestOptions: RequestOptions(path: ApiEndpoints.googleAuth),
           statusCode: 200,
           data: <String, dynamic>{
-            'data': <String, dynamic>{
-              'session_token': 'backend-session-jwt-token',
+            'token': 'backend-session-opaque-token',
+            'session': <String, dynamic>{
+              'expiresAt': '2030-01-01T00:00:00.000Z',
+            },
+            'user': <String, dynamic>{
+              'id': 'usr-hafiz',
+              'name': 'Hafiz Ryandin',
+              'email': 'hafiz@gmail.com',
+              'image': 'https://lh3.googleusercontent.com/a/photo.jpg',
+              'role': 'user',
             },
           },
         );
@@ -88,23 +95,17 @@ void main() {
 
       expect(result.isRight(), isTrue);
       final tokens = result.getOrElse((_) => throw StateError('unexpected'));
+      expect(tokens.accessToken, equals('backend-session-opaque-token'));
+      expect(tokens.claims?.subject, equals('usr-hafiz'));
+      expect(tokens.claims?.displayName, equals('Hafiz Ryandin'));
       expect(
-        tokens,
-        equals(const AuthTokens(accessToken: 'backend-session-jwt-token')),
+        tokens.claims?.photoUrl,
+        equals('https://lh3.googleusercontent.com/a/photo.jpg'),
       );
-      expect(
-        sentBody,
-        equals({
-          'id_token': 'google-oidc-id-token-jwt',
-          'google_id': 'google-sub-123456789',
-          'email': 'hafiz@gmail.com',
-          'name': 'Hafiz Ryandin',
-          'picture': 'https://lh3.googleusercontent.com/a/photo.jpg',
-        }),
-      );
+      expect(sentBody, equals({'idToken': 'google-oidc-id-token-jwt'}));
       expect(
         await tokenStorage.getAccessToken(),
-        equals('backend-session-jwt-token'),
+        equals('backend-session-opaque-token'),
       );
     });
 

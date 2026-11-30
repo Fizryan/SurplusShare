@@ -1,7 +1,16 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:surplus_share/core/auth/dummy/dummy_auth_repository.dart';
+import 'package:surplus_share/core/auth/google/google_auth_client.dart';
+import 'package:surplus_share/core/auth/models/auth_failure.dart';
+import 'package:surplus_share/core/auth/models/auth_tokens.dart';
+import 'package:surplus_share/core/auth/models/jwt_claims.dart';
+import 'package:surplus_share/core/auth/provider/auth_provider.dart';
+import 'package:surplus_share/core/auth/storage/token_storage.dart';
+import 'package:surplus_share/core/cache/local_cache_service.dart';
 import 'package:surplus_share/core/utils/external_map_launcher.dart';
 import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
 import 'package:surplus_share/core/utils/handover_qr_codec.dart';
@@ -410,4 +419,133 @@ void main() {
       expect(window.formatWindowRange(), '18:00 - 20:00 WIB');
     });
   });
+
+  group('DummyAuthRepository Hybrid Google Sign-In', () {
+    test(
+      'uses real Google email & name when GoogleAuthClient is injected',
+      () async {
+        final storage = _FakeTokenStorage();
+        final repo = DummyAuthRepository(
+          tokenStorage: storage,
+          googleAuthClient: const _StubGoogleClient(
+            credential: GoogleAuthCredential(
+              idToken: 'google-id-token',
+              email: 'hafiz@gmail.com',
+              displayName: 'Hafiz Asli',
+              photoUrl: 'https://lh3.googleusercontent.com/a/photo-123',
+            ),
+          ),
+        );
+
+        final result = await repo.signInWithGoogle(
+          debugAccountId: DummyAuthAccounts.donorPartner.id,
+        );
+        expect(result.isRight(), isTrue);
+        final tokens = result.getOrElse((_) => throw StateError('unexpected'));
+        final claims = JwtClaims.tryParse(tokens.accessToken);
+        expect(claims?.email, 'hafiz@gmail.com');
+        expect(claims?.displayName, 'Hafiz Asli');
+        expect(
+          claims?.photoUrl,
+          'https://lh3.googleusercontent.com/a/photo-123',
+        );
+        expect(claims?.subject, DummyAuthAccounts.donorPartner.id);
+      },
+    );
+
+    test(
+      'customDisplayNameProvider persists per user and resets to Google',
+      () async {
+        final tokenStorage = _FakeTokenStorage();
+        final cache = InMemoryCacheStore();
+        final container = ProviderContainer(
+          overrides: [
+            tokenStorageProvider.overrideWithValue(tokenStorage),
+            cacheStoreProvider.overrideWithValue(cache),
+            authRepositoryProvider.overrideWithValue(
+              DummyAuthRepository(tokenStorage: tokenStorage),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await container
+            .read(authNotifierProvider.notifier)
+            .signInWithGoogle(debugAccountId: DummyAuthAccounts.consumer.id);
+
+        expect(
+          container.read(effectiveDisplayNameProvider),
+          DummyAuthAccounts.consumer.displayName,
+        );
+
+        final tooShort = await container
+            .read(customDisplayNameProvider.notifier)
+            .updateName('A');
+        expect(tooShort, isNotNull);
+
+        final ok = await container
+            .read(customDisplayNameProvider.notifier)
+            .updateName('Hafiz Custom');
+        expect(ok, isNull);
+        expect(container.read(effectiveDisplayNameProvider), 'Hafiz Custom');
+
+        await container
+            .read(customDisplayNameProvider.notifier)
+            .resetToGoogleName();
+        expect(
+          container.read(effectiveDisplayNameProvider),
+          DummyAuthAccounts.consumer.displayName,
+        );
+      },
+    );
+
+    test(
+      'returns AuthCancelledFailure when user cancels Google popup',
+      () async {
+        final repo = DummyAuthRepository(
+          tokenStorage: _FakeTokenStorage(),
+          googleAuthClient: const _StubGoogleClient(cancel: true),
+        );
+
+        final result = await repo.signInWithGoogle();
+        expect(result.isLeft(), isTrue);
+        result.fold(
+          (failure) => expect(failure, isA<AuthCancelledFailure>()),
+          (_) => fail('Expected cancel failure'),
+        );
+      },
+    );
+  });
+}
+
+class _FakeTokenStorage implements TokenStorage {
+  AuthTokens? _tokens;
+
+  @override
+  Future<void> clearTokens() async => _tokens = null;
+
+  @override
+  Future<String?> getAccessToken() async => _tokens?.accessToken;
+
+  @override
+  Future<AuthTokens?> getTokens() async => _tokens;
+
+  @override
+  Future<void> saveTokens(AuthTokens tokens) async => _tokens = tokens;
+}
+
+class _StubGoogleClient implements GoogleAuthClient {
+  const new({this.credential, this.cancel = false});
+
+  final GoogleAuthCredential? credential;
+  final bool cancel;
+
+  @override
+  Future<GoogleAuthCredential> signIn() async {
+    if (cancel) throw const GoogleAuthCancelledException();
+    return credential!;
+  }
+
+  @override
+  Future<void> signOut() async {}
 }

@@ -1,68 +1,97 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:surplus_share/core/network/api_endpoints.dart';
 import 'package:surplus_share/core/network/api_response_parser.dart';
+import 'package:surplus_share/core/network/r2_presigned_uploader.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_failure.dart';
 
 const int _maxPhotoBytes = 5 * 1024 * 1024;
 const Set<String> _allowedPhotoExt = {'.jpg', '.jpeg', '.png', '.webp'};
 
+/// Result of picking and uploading a listing photo:
+/// [previewPathOrUrl] is safe to pass to `ListingPhotoView` (local file path or
+/// HTTPS URL), while [imageKey] carries the Cloudflare R2 object key for
+/// `POST /listings` & `PATCH /listings/:id`.
+@immutable
+class UploadedPhotoResult {
+  const new({required this.previewPathOrUrl, this.imageKey});
+
+  final String previewPathOrUrl;
+  final String? imageKey;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is UploadedPhotoResult &&
+        other.previewPathOrUrl == previewPathOrUrl &&
+        other.imageKey == imageKey;
+  }
+
+  @override
+  int get hashCode => Object.hash(previewPathOrUrl, imageKey);
+}
+
 abstract interface class ListingPhotoService {
-  Future<Either<ListingFailure, String?>> pickAndUpload({
+  Future<Either<ListingFailure, UploadedPhotoResult?>> pickAndUpload({
     bool fromCamera = false,
   });
 }
 
 class RemoteListingPhotoService implements ListingPhotoService {
-  new({required this._dio, ImagePicker? picker})
-    : _picker = picker ?? ImagePicker();
+  new({required Dio dio, required Dio uploadDio, ImagePicker? picker})
+    : _uploader = R2PresignedUploader(apiDio: dio, uploadDio: uploadDio),
+      _picker = picker ?? ImagePicker();
 
-  final Dio _dio;
+  final R2PresignedUploader _uploader;
   final ImagePicker _picker;
 
   @override
-  Future<Either<ListingFailure, String?>> pickAndUpload({
+  Future<Either<ListingFailure, UploadedPhotoResult?>> pickAndUpload({
     bool fromCamera = false,
   }) async {
     final picked = await _pickValidatedPhoto(_picker, fromCamera: fromCamera);
     if (picked == null) return right(null);
-    return await picked.fold<Future<Either<ListingFailure, String?>>>(
-      (failure) async => left(failure),
-      (file) async {
-        try {
-          final safeName = p.basename(file.path);
-          final formData = FormData.fromMap(<String, dynamic>{
-            'file': await MultipartFile.fromFile(file.path, filename: safeName),
-          });
-          final response = await _dio.post<dynamic>(
-            ApiEndpoints.uploadListingPhoto,
-            data: formData,
-            options: Options(contentType: Headers.multipartFormDataContentType),
-          );
-          final data = ApiResponseParser.unwrapMap(response.data);
-          final url = (data['image_url'] ?? data['url']) as String?;
-          if (url == null || url.trim().isEmpty) {
-            return left(
-              const ListingValidationFailure('URL foto tidak valid.'),
-            );
-          }
-          return right(url.trim());
-        } on DioException catch (e) {
-          return left(
-            ListingValidationFailure(
-              ApiResponseParser.extractErrorMessage(
-                e,
-                'Gagal mengunggah foto makanan.',
-              ),
-            ),
-          );
-        } on Object catch (e) {
-          return left(ListingValidationFailure(e.toString()));
-        }
-      },
-    );
+    return await picked
+        .fold<Future<Either<ListingFailure, UploadedPhotoResult?>>>(
+          (failure) async => left(failure),
+          (file) async {
+            try {
+              final mimeType = _mimeTypeForFile(file);
+              final bytes = await file.readAsBytes();
+              final key = await _uploader.upload(
+                presignEndpoint: ApiEndpoints.presignListingImage,
+                mimeType: mimeType,
+                bytes: bytes,
+              );
+              return right(
+                UploadedPhotoResult(previewPathOrUrl: file.path, imageKey: key),
+              );
+            } on DioException catch (e) {
+              return left(
+                ListingValidationFailure(
+                  ApiResponseParser.extractErrorMessage(
+                    e,
+                    'Gagal mengunggah foto makanan.',
+                  ),
+                ),
+              );
+            } on Object catch (e) {
+              return left(ListingValidationFailure(e.toString()));
+            }
+          },
+        );
+  }
+
+  static String _mimeTypeForFile(XFile file) {
+    final nameOrPath = file.name.isNotEmpty ? file.name : file.path;
+    return switch (p.extension(nameOrPath).toLowerCase()) {
+      '.png' => 'image/png',
+      '.webp' => 'image/webp',
+      _ => 'image/jpeg',
+    };
   }
 }
 
@@ -72,12 +101,14 @@ class DemoListingPhotoService implements ListingPhotoService {
   final ImagePicker _picker;
 
   @override
-  Future<Either<ListingFailure, String?>> pickAndUpload({
+  Future<Either<ListingFailure, UploadedPhotoResult?>> pickAndUpload({
     bool fromCamera = false,
   }) async {
     final picked = await _pickValidatedPhoto(_picker, fromCamera: fromCamera);
     if (picked == null) return right(null);
-    return picked.map((file) => file.path);
+    return picked.map(
+      (file) => UploadedPhotoResult(previewPathOrUrl: file.path),
+    );
   }
 }
 

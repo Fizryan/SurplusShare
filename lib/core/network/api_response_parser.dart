@@ -1,7 +1,41 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
-/// Shared DRY utilities for parsing standard `{ "data": ... }` REST envelopes
-/// and extracting backend error messages.
+/// Paginated list response matching Backend SPEC
+/// `{ items, total, page, limit }`.
+@immutable
+class PaginatedResponse<T> {
+  const new({
+    required this.items,
+    required this.total,
+    required this.page,
+    required this.limit,
+  });
+
+  final List<T> items;
+  final int total;
+  final int page;
+  final int limit;
+
+  bool get hasMore => page * limit < total;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is PaginatedResponse<T> &&
+        listEquals(other.items, items) &&
+        other.total == total &&
+        other.page == page &&
+        other.limit == limit;
+  }
+
+  @override
+  int get hashCode => Object.hash(Object.hashAll(items), total, page, limit);
+}
+
+/// Shared DRY utilities for parsing Backend SPEC envelopes
+/// (`{ "items": [...], "total", "page", "limit" }`, flat JSON, and legacy
+/// `{ "data": ... }`) and extracting backend error messages.
 abstract final class ApiResponseParser {
   static Map<String, dynamic> unwrapMap(Object? raw) {
     if (raw is! Map) {
@@ -29,7 +63,7 @@ abstract final class ApiResponseParser {
   }
 
   static List<Map<String, dynamic>> unwrapList(Object? raw) {
-    final Object? source = raw is Map ? raw['data'] : raw;
+    final Object? source = raw is Map ? (raw['items'] ?? raw['data']) : raw;
     if (source is! List) return const <Map<String, dynamic>>[];
     return [
       for (final item in source.whereType<Map<dynamic, dynamic>>())
@@ -37,12 +71,51 @@ abstract final class ApiResponseParser {
     ];
   }
 
+  static PaginatedResponse<T> unwrapPaginated<T>(
+    Object? raw,
+    T Function(Map<String, dynamic> json) fromJson,
+  ) {
+    final rawItems = unwrapList(raw);
+    final items = rawItems.map(fromJson).toList(growable: false);
+    if (raw is Map) {
+      final total = (raw['total'] as num?)?.toInt() ?? items.length;
+      final page = (raw['page'] as num?)?.toInt() ?? 1;
+      final limit = (raw['limit'] as num?)?.toInt() ?? items.length;
+      return PaginatedResponse<T>(
+        items: items,
+        total: total,
+        page: page,
+        limit: limit,
+      );
+    }
+    return PaginatedResponse<T>(
+      items: items,
+      total: items.length,
+      page: 1,
+      limit: items.length,
+    );
+  }
+
   static String extractErrorMessage(DioException e, String fallback) {
     final data = e.response?.data;
     if (data is Map) {
       final msg = data['message'] ?? data['error'];
       if (msg is String && msg.trim().isNotEmpty) {
-        return msg.trim();
+        final base = msg.trim();
+        final details = data['details'];
+        if (details is List && details.isNotEmpty) {
+          final first = details.first;
+          if (first is Map) {
+            final path = first['path']?.toString().trim() ?? '';
+            final detailMsg = first['message']?.toString().trim() ?? '';
+            if (detailMsg.isNotEmpty) {
+              return path.isNotEmpty
+                  ? '$base ($path: $detailMsg)'
+                  : '$base ($detailMsg)';
+            }
+          }
+        }
+        return base;
       }
     }
     return fallback;

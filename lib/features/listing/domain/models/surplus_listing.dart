@@ -25,59 +25,90 @@ class SurplusListing {
     this.convertedToDonationAt,
     this.location,
     this.address,
+    this.imageKey,
     this.imageUrl,
     this.foodSafety,
   });
 
   factory fromJson(Map<String, dynamic> json) {
     final channelName = json['channel'] as String?;
-    final formatName = json['discount_format'] as String?;
+    final formatName =
+        (json['promoFormat'] ?? json['discount_format']) as String?;
     final statusName = json['status'] as String?;
+    final rawPartner = json['partner'];
+    final partnerMap = rawPartner is Map
+        ? Map<String, dynamic>.from(rawPartner)
+        : null;
     final rawLocation = json['location'];
+    final locationMap = rawLocation is Map
+        ? Map<String, dynamic>.from(rawLocation)
+        : null;
     final rawSafety = json['food_safety'];
-    final rawConverted = json['converted_to_donation_at'] as String?;
+    final rawConverted =
+        (json['convertedAt'] ?? json['converted_to_donation_at']) as String?;
+
+    final createdAt = DateTime.parse(
+      (json['createdAt'] ?? json['created_at']) as String,
+    ).toUtc();
+    final rawWindow = json['pickupWindow'] ?? json['pickup_window'];
+    final rawSafeUntil = (json['safeUntil'] ?? json['safe_until']) as String?;
+    final pickupWindow = rawWindow is Map
+        ? PickupWindow.fromJson(Map<String, dynamic>.from(rawWindow))
+        : PickupWindow(
+            start: createdAt,
+            end: rawSafeUntil != null
+                ? DateTime.parse(rawSafeUntil).toUtc()
+                : createdAt.add(const Duration(hours: 2)),
+          );
+
+    final remainingQty =
+        ((json['remainingQty'] ?? json['remaining_quantity']) as num?)
+            ?.toInt() ??
+        0;
+    final totalQty =
+        ((json['totalQuantity'] ?? json['total_quantity']) as num?)?.toInt() ??
+        remainingQty;
+
+    final foodSafety = rawSafety is Map
+        ? FoodSafetyDeclaration.fromJson(Map<String, dynamic>.from(rawSafety))
+        : (rawSafeUntil != null ? FoodSafetyDeclaration.fromJson(json) : null);
 
     return SurplusListing(
       id: json['id'] as String,
-      partnerId: json['partner_id'] as String,
-      partnerName: json['partner_name'] as String,
+      partnerId:
+          (json['partnerId'] ?? json['partner_id'] ?? partnerMap?['id'])
+              as String,
+      partnerName:
+          (partnerMap?['name'] ?? json['partner_name'] ?? json['partnerName'])
+              as String? ??
+          '',
       title: json['title'] as String,
-      description: json['description'] as String,
-      channel: ListingChannel.values.firstWhere(
-        (v) => v.name == channelName,
-        orElse: () => ListingChannel.discount,
-      ),
-      discountFormat: formatName == null
-          ? null
-          : DiscountFormat.values.firstWhere(
-              (v) => v.name == formatName,
-              orElse: () => DiscountFormat.flashSale,
-            ),
-      originalPrice: (json['original_price'] as num).toInt(),
-      discountedPrice: (json['discounted_price'] as num).toInt(),
-      totalQuantity: (json['total_quantity'] as num).toInt(),
-      remainingQuantity: (json['remaining_quantity'] as num).toInt(),
+      description: json['description'] as String? ?? '',
+      channel: ListingChannel.fromApiValue(channelName),
+      discountFormat: DiscountFormat.fromApiValue(formatName),
+      originalPrice:
+          ((json['originalPrice'] ?? json['original_price']) as num?)
+              ?.toInt() ??
+          0,
+      discountedPrice:
+          ((json['discountedPrice'] ?? json['discounted_price']) as num?)
+              ?.toInt() ??
+          0,
+      totalQuantity: totalQty,
+      remainingQuantity: remainingQty,
       volunteerAllocatedPortions:
           (json['volunteer_allocated_portions'] as num?)?.toInt() ?? 0,
-      pickupWindow: PickupWindow.fromJson(
-        Map<String, dynamic>.from(json['pickup_window'] as Map),
-      ),
-      status: ListingStatus.values.firstWhere(
-        (v) => v.name == statusName,
-        orElse: () => ListingStatus.active,
-      ),
-      createdAt: DateTime.parse(json['created_at'] as String).toUtc(),
+      pickupWindow: pickupWindow,
+      status: ListingStatus.fromApiValue(statusName),
+      createdAt: createdAt,
       convertedToDonationAt: rawConverted == null
           ? null
           : DateTime.parse(rawConverted).toUtc(),
-      location: rawLocation is Map
-          ? GeoPoint.fromJson(Map<String, dynamic>.from(rawLocation))
-          : null,
-      address: json['address'] as String?,
-      imageUrl: json['image_url'] as String? ?? json['imageUrl'] as String?,
-      foodSafety: rawSafety is Map
-          ? FoodSafetyDeclaration.fromJson(Map<String, dynamic>.from(rawSafety))
-          : null,
+      location: locationMap != null ? GeoPoint.fromJson(locationMap) : null,
+      address: (json['address'] ?? locationMap?['address']) as String?,
+      imageKey: (json['imageKey'] ?? json['image_key']) as String?,
+      imageUrl: (json['imageUrl'] ?? json['image_url']) as String?,
+      foodSafety: foodSafety,
     );
   }
 
@@ -99,6 +130,7 @@ class SurplusListing {
   final DateTime? convertedToDonationAt;
   final GeoPoint? location;
   final String? address;
+  final String? imageKey;
   final String? imageUrl;
   final FoodSafetyDeclaration? foodSafety;
 
@@ -162,6 +194,7 @@ class SurplusListing {
     PickupWindow? pickupWindow,
     ListingStatus? status,
     DateTime? convertedToDonationAt,
+    String? imageKey,
     String? imageUrl,
     FoodSafetyDeclaration? foodSafety,
   }) {
@@ -188,6 +221,7 @@ class SurplusListing {
           convertedToDonationAt ?? this.convertedToDonationAt,
       location: location,
       address: address,
+      imageKey: imageKey ?? this.imageKey,
       imageUrl: imageUrl ?? this.imageUrl,
       foodSafety: foodSafety ?? this.foodSafety,
     );
@@ -214,6 +248,7 @@ class SurplusListing {
         .toIso8601String(),
     'location': location?.toJson(),
     'address': address,
+    'image_key': imageKey,
     'image_url': imageUrl,
     'food_safety': foodSafety?.toJson(),
   };
@@ -240,6 +275,7 @@ class SurplusListing {
         other.convertedToDonationAt == convertedToDonationAt &&
         other.location == location &&
         other.address == address &&
+        other.imageKey == imageKey &&
         other.imageUrl == imageUrl &&
         other.foodSafety == foodSafety;
   }
@@ -264,6 +300,7 @@ class SurplusListing {
     convertedToDonationAt,
     location,
     address,
+    imageKey,
     imageUrl,
     foodSafety,
   ]);

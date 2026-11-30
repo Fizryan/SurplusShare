@@ -25,4 +25,6 @@ abstract final class CacheKeys {
       'cache_pinned_location_$userId';
   static String listingTemplatesFor(String userId) =>
       'cache_listing_templates_$userId';
+  static String displayNameOverrideFor(String userId) =>
+      'cache_display_name_$userId';
 }

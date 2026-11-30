@@ -1,6 +1,8 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
+import 'package:surplus_share/core/network/api_response_parser.dart';
 import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/core/permission/permission_provider.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
@@ -11,6 +13,7 @@ import 'package:surplus_share/features/listing/presentation/provider/listing_pro
 import 'package:surplus_share/features/reservation/data/payment_gateway_service.dart';
 import 'package:surplus_share/features/reservation/data/remote_reservation_repository.dart';
 import 'package:surplus_share/features/reservation/data/reservation_repository.dart';
+import 'package:surplus_share/features/reservation/domain/models/payment_session.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation_failure.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation_status.dart';
@@ -55,7 +58,11 @@ class ReservationState {
 }
 
 final paymentGatewayServiceProvider = Provider<PaymentGatewayService>((ref) {
-  return const StubPaymentGatewayService();
+  final config = ref.watch(apiConfigProvider);
+  if (config.isDemoMode) {
+    return const StubPaymentGatewayService();
+  }
+  return RemotePaymentGatewayService(dio: ref.watch(authenticatedDioProvider));
 });
 
 final reservationRepositoryProvider = Provider<ReservationRepository>((ref) {
@@ -214,6 +221,110 @@ class ReservationNotifier extends Notifier<ReservationState> {
         return created;
       },
     );
+  }
+
+  Future<PaymentSession?> createPaymentSession(String reservationId) async {
+    if (state.isLoading) return null;
+    final target = _findById(reservationId);
+    if (target != null && target.status != ReservationStatus.pendingPayment) {
+      return null;
+    }
+    state = state.copyWith(isLoading: true, clearFailure: true);
+    try {
+      final now = ref.read(clockProvider)().toUtc();
+      final session = await ref
+          .read(paymentGatewayServiceProvider)
+          .createCheckoutSession(
+            reservationId: reservationId,
+            method: PaymentMethod.qris,
+            amount: target?.totalAmount ?? 0,
+            expiresAt: now.add(const Duration(minutes: 30)),
+          );
+      if (!ref.mounted) return null;
+      state = state.copyWith(isLoading: false);
+      return session;
+    } on DioException catch (e) {
+      if (!ref.mounted) return null;
+      state = state.copyWith(
+        isLoading: false,
+        failure: ReservationValidationFailure(
+          ApiResponseParser.extractErrorMessage(
+            e,
+            'Gagal membuat sesi pembayaran Xendit.',
+          ),
+        ),
+      );
+      return null;
+    } on Object catch (e) {
+      if (!ref.mounted) return null;
+      state = state.copyWith(
+        isLoading: false,
+        failure: ReservationValidationFailure(e.toString()),
+      );
+      return null;
+    }
+  }
+
+  /// Polls `GET /reservations/:id` after Xendit WebView return until confirmed,
+  /// then fetches the 6-digit PIN via `POST /reservations/:id/pin`.
+  Future<bool> pollUntilConfirmed(
+    String reservationId, {
+    int maxAttempts = 10,
+    Duration interval = const Duration(milliseconds: 1500),
+  }) async {
+    if (state.isLoading) return false;
+    state = state.copyWith(isLoading: true, clearFailure: true);
+    final repo = ref.read(reservationRepositoryProvider);
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      final result = await repo.getReservationById(reservationId);
+      if (!ref.mounted) return false;
+      final confirmed = await result.fold<Future<bool>>(
+        (failure) async {
+          state = state.copyWith(isLoading: false, failure: failure);
+          return false;
+        },
+        (reservation) async {
+          if (reservation.status == ReservationStatus.confirmed ||
+              reservation.status == ReservationStatus.completed) {
+            var hydrated = reservation;
+            if (hydrated.status == ReservationStatus.confirmed &&
+                hydrated.pickupPin == null) {
+              final pinRes = await repo.revealPickupPin(
+                reservationId: reservationId,
+              );
+              pinRes.fold((_) {}, (pin) {
+                hydrated = hydrated.copyWith(pickupPin: pin);
+              });
+            }
+            if (!ref.mounted) return false;
+            state = state.copyWith(
+              isLoading: false,
+              items: _upsertItem(hydrated),
+            );
+            return true;
+          }
+          if (reservation.status == ReservationStatus.cancelled ||
+              reservation.status == ReservationStatus.expired) {
+            state = state.copyWith(
+              isLoading: false,
+              items: _upsertItem(reservation),
+              failure: const PaymentExpiredFailure(),
+            );
+            return false;
+          }
+          return false;
+        },
+      );
+      if (confirmed) return true;
+      if (state.failure != null) return false;
+      if (attempt + 1 < maxAttempts) {
+        await Future<void>.delayed(interval);
+        if (!ref.mounted) return false;
+      }
+    }
+    if (!ref.mounted) return false;
+    state = state.copyWith(isLoading: false);
+    return false;
   }
 
   Future<bool> confirmPayment(String reservationId) async {

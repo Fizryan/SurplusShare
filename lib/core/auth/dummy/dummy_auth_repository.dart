@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fpdart/fpdart.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:surplus_share/core/auth/google/google_auth_client.dart';
 import 'package:surplus_share/core/auth/models/auth_failure.dart';
 import 'package:surplus_share/core/auth/models/auth_tokens.dart';
 import 'package:surplus_share/core/auth/repository/auth_repository.dart';
@@ -17,6 +19,7 @@ class DummyAuthAccount {
     required this.role,
     required this.kycStatus,
     required this.displayName,
+    this.photoUrl,
   });
 
   final String id;
@@ -24,6 +27,7 @@ class DummyAuthAccount {
   final AppRole role;
   final KycStatus kycStatus;
   final String displayName;
+  final String? photoUrl;
 }
 
 /// One debug-only demo Google account for each [AppRole].
@@ -78,30 +82,66 @@ abstract final class DummyAuthAccounts {
 }
 
 /// Debug-only in-memory [AuthRepository] used when `API_BASE_URL` is not set.
+///
+/// When a [GoogleAuthClient] is provided (i.e. `GOOGLE_SERVER_CLIENT_ID` is set
+/// in debug mode without a live backend), [signInWithGoogle] invokes the real
+/// Google Sign-In flow and issues a local JWT with the user's real Google
+/// email & display name under the selected debug role.
 class DummyAuthRepository implements AuthRepository {
-  new({required this._tokenStorage})
+  new({required this._tokenStorage, this._googleAuthClient})
     : _accounts = List<DummyAuthAccount>.of(DummyAuthAccounts.all);
 
   final TokenStorage _tokenStorage;
+  final GoogleAuthClient? _googleAuthClient;
   final List<DummyAuthAccount> _accounts;
 
   @override
   Future<Either<AuthFailure, AuthTokens>> signInWithGoogle({
     String? debugAccountId,
   }) async {
-    final account = debugAccountId == null
+    final baseAccount = debugAccountId == null
         ? DummyAuthAccounts.consumer
         : _findById(debugAccountId);
-    if (account == null) {
+    if (baseAccount == null) {
       return left(const UnauthorizedFailure('Akun demo tidak ditemukan.'));
     }
 
-    return await _issueAndStoreTokens(account);
+    var effectiveAccount = baseAccount;
+    final googleClient = _googleAuthClient;
+    if (googleClient != null) {
+      try {
+        final credential = await googleClient.signIn();
+        final name = (credential.displayName?.trim().isNotEmpty ?? false)
+            ? credential.displayName!.trim()
+            : credential.email;
+        effectiveAccount = DummyAuthAccount(
+          id: baseAccount.id,
+          email: credential.email,
+          role: baseAccount.role,
+          kycStatus: baseAccount.kycStatus,
+          displayName: name,
+          photoUrl: credential.photoUrl,
+        );
+      } on GoogleAuthCancelledException {
+        return left(const AuthCancelledFailure());
+      } on GoogleSignInException catch (e) {
+        return left(
+          UnknownFailure(e.description ?? 'Autentikasi Google gagal.'),
+        );
+      } on FormatException catch (e) {
+        return left(ServerFailure(e.message));
+      } on Object catch (e) {
+        return left(UnknownFailure(e.toString()));
+      }
+    }
+
+    return await _issueAndStoreTokens(effectiveAccount);
   }
 
   @override
   Future<Either<AuthFailure, Unit>> logout() async {
     try {
+      await _googleAuthClient?.signOut();
       await _tokenStorage.clearTokens();
       return right(unit);
     } on PlatformException catch (e) {
@@ -144,6 +184,8 @@ class DummyAuthRepository implements AuthRepository {
       'sub': account.id,
       'email': account.email,
       'name': account.displayName,
+      if (account.photoUrl != null && account.photoUrl!.trim().isNotEmpty)
+        'picture': account.photoUrl!.trim(),
       'role': account.role.name,
       'kyc_status': account.kycStatus.name,
       'exp': exp.millisecondsSinceEpoch ~/ 1000,

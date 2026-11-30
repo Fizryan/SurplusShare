@@ -77,7 +77,10 @@ final kycDocumentServiceProvider = Provider<KycDocumentService>((ref) {
   if (config.isDemoMode) {
     return DemoKycDocumentService();
   }
-  return RemoteKycDocumentService(dio: ref.watch(authenticatedDioProvider));
+  return RemoteKycDocumentService(
+    dio: ref.watch(authenticatedDioProvider),
+    uploadDio: ref.watch(publicDioProvider),
+  );
 });
 
 final kycRepositoryProvider = Provider<KycRepository>((ref) {
