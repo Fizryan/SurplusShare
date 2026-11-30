@@ -24,6 +24,11 @@ class ListingPhotoView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cacheHeight = (height * dpr).round().clamp(1, 2048);
+    final cacheWidth = (width != null && width!.isFinite)
+        ? (width! * dpr).round().clamp(1, 2048)
+        : null;
     final trimmed = imageUrl.trim();
     final isNetwork = trimmed.toLowerCase().startsWith('http');
 
@@ -44,6 +49,8 @@ class ListingPhotoView extends StatelessWidget {
               trimmed,
               width: width,
               height: height,
+              cacheWidth: cacheWidth,
+              cacheHeight: cacheHeight,
               fit: BoxFit.cover,
               errorBuilder: fallback,
             )
@@ -51,6 +58,8 @@ class ListingPhotoView extends StatelessWidget {
               File(trimmed),
               width: width,
               height: height,
+              cacheWidth: cacheWidth,
+              cacheHeight: cacheHeight,
               fit: BoxFit.cover,
               errorBuilder: fallback,
             ),

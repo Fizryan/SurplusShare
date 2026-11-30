@@ -16,6 +16,7 @@ import 'package:surplus_share/features/distribution/presentation/provider/distri
 import 'package:surplus_share/features/kyc/presentation/provider/kyc_provider.dart';
 import 'package:surplus_share/features/listing/presentation/provider/listing_provider.dart';
 import 'package:surplus_share/features/location/domain/policy/pickup_reminder_policy.dart';
+import 'package:surplus_share/features/location/presentation/provider/location_provider.dart';
 import 'package:surplus_share/features/location/presentation/provider/pinned_location_provider.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation_status.dart';
 import 'package:surplus_share/features/reservation/presentation/provider/reservation_provider.dart';
@@ -68,6 +69,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         await Future.wait([
           ref.read(listingNotifierProvider.notifier).loadListings(),
           ref.read(kycNotifierProvider.notifier).loadMyKyc(),
+          ref.read(locationNotifierProvider.notifier).syncFavoritesFromServer(),
           if (needsFixedLocation)
             ref.read(pinnedLocationNotifierProvider.notifier).loadMyLocation(),
           if (isPartner || role == AppRole.admin)

@@ -20,6 +20,8 @@ abstract interface class PinnedLocationRepository {
 
   Future<Either<LocationFailure, List<PinnedLocation>>>
   getVerifiedRecipientLocations();
+
+  Future<Either<LocationFailure, List<PinnedLocation>>> getPartnerLocations();
 }
 
 class InMemoryPinnedLocationRepository implements PinnedLocationRepository {
@@ -66,6 +68,15 @@ class InMemoryPinnedLocationRepository implements PinnedLocationRepository {
     return right(List<PinnedLocation>.unmodifiable(recipients));
   }
 
+  @override
+  Future<Either<LocationFailure, List<PinnedLocation>>>
+  getPartnerLocations() async {
+    final partners = _items.values
+        .where((loc) => loc.ownerRole == AppRole.donorPartner)
+        .toList(growable: false);
+    return right(List<PinnedLocation>.unmodifiable(partners));
+  }
+
   static Map<String, PinnedLocation> _defaultSeed(DateTime referenceTime) {
     final now = referenceTime.toUtc();
     return {
@@ -100,10 +111,9 @@ class RemotePinnedLocationRepository implements PinnedLocationRepository {
   ) async {
     try {
       final response = await _dio.get<dynamic>(ApiEndpoints.myPinnedLocation);
-      final raw = response.data;
-      if (raw == null) return right(null);
-      if (raw is Map && raw['data'] == null) return right(null);
-      return right(PinnedLocation.fromJson(ApiResponseParser.unwrapMap(raw)));
+      final map = ApiResponseParser.unwrapNullableMap(response.data);
+      if (map == null) return right(null);
+      return right(PinnedLocation.fromJson(map));
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) return right(null);
       return left(
@@ -132,13 +142,17 @@ class RemotePinnedLocationRepository implements PinnedLocationRepository {
       final response = await _dio.put<dynamic>(
         ApiEndpoints.myPinnedLocation,
         data: <String, dynamic>{
-          'place_name': location.placeName.trim(),
+          'label': location.placeName.trim(),
           'address': location.address.trim(),
-          'point': location.point.toJson(),
+          'lat': location.point.latitude,
+          'lng': location.point.longitude,
         },
       );
       return right(
-        PinnedLocation.fromJson(ApiResponseParser.unwrapMap(response.data)),
+        PinnedLocation.fromJson(
+          ApiResponseParser.unwrapMap(response.data),
+          defaultRole: location.ownerRole,
+        ),
       );
     } on DioException catch (e) {
       return left(
@@ -164,7 +178,11 @@ class RemotePinnedLocationRepository implements PinnedLocationRepository {
       final rawList = ApiResponseParser.unwrapList(response.data);
       return right(
         List<PinnedLocation>.unmodifiable([
-          for (final item in rawList) PinnedLocation.fromJson(item),
+          for (final item in rawList)
+            PinnedLocation.fromJson(
+              item,
+              defaultRole: AppRole.verifiedRecipient,
+            ),
         ]),
       );
     } on DioException catch (e) {
@@ -173,6 +191,32 @@ class RemotePinnedLocationRepository implements PinnedLocationRepository {
           ApiResponseParser.extractErrorMessage(
             e,
             'Gagal memuat daftar lokasi penerima terverifikasi.',
+          ),
+        ),
+      );
+    } on Object catch (e) {
+      return left(LocationUnknownFailure(e.toString()));
+    }
+  }
+
+  @override
+  Future<Either<LocationFailure, List<PinnedLocation>>>
+  getPartnerLocations() async {
+    try {
+      final response = await _dio.get<dynamic>(ApiEndpoints.partnerLocations);
+      final rawList = ApiResponseParser.unwrapList(response.data);
+      return right(
+        List<PinnedLocation>.unmodifiable([
+          for (final item in rawList)
+            PinnedLocation.fromJson(item, defaultRole: AppRole.donorPartner),
+        ]),
+      );
+    } on DioException catch (e) {
+      return left(
+        LocationUnknownFailure(
+          ApiResponseParser.extractErrorMessage(
+            e,
+            'Gagal memuat daftar lokasi mitra.',
           ),
         ),
       );

@@ -21,6 +21,7 @@ class UpdateListingInput {
     required this.pickupStart,
     required this.pickupEnd,
     this.discountFormat,
+    this.imageKey,
     this.imageUrl,
     this.foodSafety,
   });
@@ -34,6 +35,7 @@ class UpdateListingInput {
   final int remainingQuantity;
   final DateTime pickupStart;
   final DateTime pickupEnd;
+  final String? imageKey;
   final String? imageUrl;
   final FoodSafetyDeclaration? foodSafety;
 

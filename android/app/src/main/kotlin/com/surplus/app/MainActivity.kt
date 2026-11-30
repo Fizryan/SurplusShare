@@ -1,4 +1,4 @@
-package com.example.surplus_share
+package com.surplus.app
 
 import io.flutter.embedding.android.FlutterActivity
 

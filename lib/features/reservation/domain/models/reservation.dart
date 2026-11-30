@@ -27,55 +27,71 @@ class Reservation {
   });
 
   factory fromJson(Map<String, dynamic> json) {
-    final rawChannel = json['channel'] as String? ?? '';
-    final rawStatus = json['status'] as String? ?? '';
-    final rawWindow = json['pickup_window'] ?? json['pickupWindow'];
-    final rawPayment = json['payment_session'] ?? json['paymentSession'];
-    final rawReceipt = json['receipt'];
     final id = json['id'] as String? ?? '';
-    final rawOrderCode =
-        json['order_code'] as String? ?? json['orderCode'] as String?;
+    final rawOrderCode = (json['orderCode'] ?? json['order_code']) as String?;
+    final orderCode = rawOrderCode != null && rawOrderCode.trim().isNotEmpty
+        ? rawOrderCode.trim()
+        : deriveOrderCode(id);
+
+    final rawChannel = json['channel'] as String?;
+    final channel = rawChannel != null && rawChannel.trim().isNotEmpty
+        ? ListingChannel.fromApiValue(rawChannel)
+        : (orderCode.startsWith('DN-')
+              ? ListingChannel.donation
+              : ListingChannel.discount);
+
+    final rawStatus = json['status'] as String?;
+    final createdAt = DateTime.parse(
+      (json['createdAt'] ?? json['created_at']) as String,
+    ).toUtc();
+
+    final rawWindow = json['pickupWindow'] ?? json['pickup_window'];
+    final rawPickupBy = (json['pickupBy'] ?? json['pickup_by']) as String?;
+    final pickupWindow = rawWindow is Map
+        ? PickupWindow.fromJson(Map<String, dynamic>.from(rawWindow))
+        : PickupWindow(
+            start: createdAt,
+            end: rawPickupBy != null
+                ? DateTime.parse(rawPickupBy).toUtc()
+                : createdAt.add(const Duration(hours: 2)),
+          );
+
+    final rawPayment = json['paymentSession'] ?? json['payment_session'];
+    final rawReceipt = json['receipt'];
+
     return Reservation(
       id: id,
-      orderCode: rawOrderCode != null && rawOrderCode.trim().isNotEmpty
-          ? rawOrderCode.trim()
-          : deriveOrderCode(id),
-      listingId:
-          json['listing_id'] as String? ?? json['listingId'] as String? ?? '',
+      orderCode: orderCode,
+      listingId: (json['listingId'] ?? json['listing_id']) as String? ?? '',
       listingTitle:
-          json['listing_title'] as String? ??
-          json['listingTitle'] as String? ??
+          (json['listingTitle'] ?? json['listing_title'] ?? json['title'])
+              as String? ??
           '',
-      partnerId:
-          json['partner_id'] as String? ?? json['partnerId'] as String? ?? '',
+      partnerId: (json['partnerId'] ?? json['partner_id']) as String? ?? '',
       customerId:
-          json['customer_id'] as String? ?? json['customerId'] as String? ?? '',
-      channel: ListingChannel.values.firstWhere(
-        (e) => e.name == rawChannel,
-        orElse: () => ListingChannel.discount,
-      ),
-      quantity: (json['quantity'] as num?)?.toInt() ?? 0,
+          (json['consumerId'] ?? json['customerId'] ?? json['customer_id'])
+              as String? ??
+          '',
+      channel: channel,
+      quantity: ((json['qty'] ?? json['quantity']) as num?)?.toInt() ?? 0,
       totalAmount:
-          (json['total_amount'] as num? ?? json['totalAmount'] as num?)
+          ((json['totalPrice'] ?? json['totalAmount'] ?? json['total_amount'])
+                  as num?)
               ?.toInt() ??
           0,
-      pickupWindow: PickupWindow.fromJson(
-        Map<String, dynamic>.from(rawWindow as Map),
-      ),
-      status: ReservationStatus.values.firstWhere(
-        (e) => e.name == rawStatus,
-        orElse: () => ReservationStatus.pendingPayment,
-      ),
-      createdAt: DateTime.parse(
-        (json['created_at'] ?? json['createdAt']) as String,
-      ).toUtc(),
+      pickupWindow: pickupWindow,
+      status: ReservationStatus.fromApiValue(rawStatus),
+      createdAt: createdAt,
       paymentSession: rawPayment is Map
           ? PaymentSession.fromJson(Map<String, dynamic>.from(rawPayment))
           : null,
-      pickupPin: json['pickup_pin'] as String? ?? json['pickupPin'] as String?,
+      pickupPin:
+          (json['pin'] ?? json['pickupPin'] ?? json['pickup_pin']) as String?,
       failedPinAttempts:
-          (json['failed_pin_attempts'] as num? ??
-                  json['failedPinAttempts'] as num?)
+          ((json['pinAttempts'] ??
+                      json['failedPinAttempts'] ??
+                      json['failed_pin_attempts'])
+                  as num?)
               ?.toInt() ??
           0,
       receipt: rawReceipt is Map

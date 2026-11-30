@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:surplus_share/core/auth/models/auth_tokens.dart';
+import 'package:surplus_share/core/auth/models/jwt_claims.dart';
 
 abstract interface class TokenStorage {
   Future<void> saveTokens(AuthTokens tokens);
@@ -15,25 +18,45 @@ class SecureTokenStorage implements TokenStorage {
   new(this._storage);
 
   static const accessTokenKey = 'auth_access_token';
+  static const sessionClaimsKey = 'auth_session_claims';
   static const _legacyRefreshTokenKey = 'auth_refresh_token';
 
   final FlutterSecureStorage _storage;
 
   String? _cachedAccessToken;
+  JwtClaims? _cachedClaims;
   bool _accessCached = false;
+  bool _claimsCached = false;
 
   @override
   Future<void> saveTokens(AuthTokens tokens) async {
     await _storage.write(key: accessTokenKey, value: tokens.accessToken);
+    if (tokens.claims != null) {
+      await _storage.write(
+        key: sessionClaimsKey,
+        value: jsonEncode(tokens.claims!.toSessionCacheJson()),
+      );
+    }
     _cachedAccessToken = tokens.accessToken;
+    _cachedClaims = tokens.claims;
     _accessCached = true;
+    _claimsCached = true;
   }
 
   @override
   Future<AuthTokens?> getTokens() async {
     final accessToken = await getAccessToken();
     if (accessToken == null) return null;
-    return AuthTokens(accessToken: accessToken);
+    final claims = await _getClaims();
+    return AuthTokens(accessToken: accessToken, claims: claims);
+  }
+
+  Future<JwtClaims?> _getClaims() async {
+    if (_claimsCached) return _cachedClaims;
+    final raw = await _storage.read(key: sessionClaimsKey);
+    _cachedClaims = JwtClaims.tryParseSessionCache(raw);
+    _claimsCached = true;
+    return _cachedClaims;
   }
 
   @override
@@ -50,9 +73,12 @@ class SecureTokenStorage implements TokenStorage {
   Future<void> clearTokens() async {
     await Future.wait([
       _storage.delete(key: accessTokenKey),
+      _storage.delete(key: sessionClaimsKey),
       _storage.delete(key: _legacyRefreshTokenKey),
     ]);
     _cachedAccessToken = null;
+    _cachedClaims = null;
     _accessCached = true;
+    _claimsCached = true;
   }
 }

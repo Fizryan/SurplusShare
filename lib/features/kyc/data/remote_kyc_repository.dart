@@ -5,6 +5,7 @@ import 'package:surplus_share/core/network/api_response_parser.dart';
 import 'package:surplus_share/features/kyc/data/kyc_repository.dart';
 import 'package:surplus_share/features/kyc/domain/models/daily_donation_quota.dart';
 import 'package:surplus_share/features/kyc/domain/models/kyc_application.dart';
+import 'package:surplus_share/features/kyc/domain/models/kyc_document.dart';
 import 'package:surplus_share/features/kyc/domain/models/kyc_failure.dart';
 import 'package:surplus_share/features/kyc/domain/models/submit_kyc_input.dart';
 
@@ -19,7 +20,13 @@ class RemoteKycRepository implements KycRepository {
   ) async {
     try {
       final response = await _dio.get<dynamic>(ApiEndpoints.myKyc);
-      final map = ApiResponseParser.unwrapNullableMap(response.data);
+      final raw = response.data;
+      if (raw is Map && raw.containsKey('items')) {
+        final list = ApiResponseParser.unwrapList(raw);
+        if (list.isEmpty) return right(null);
+        return right(KycApplication.fromJson(list.first));
+      }
+      final map = ApiResponseParser.unwrapNullableMap(raw);
       return right(map == null ? null : KycApplication.fromJson(map));
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) return right(null);
@@ -34,7 +41,8 @@ class RemoteKycRepository implements KycRepository {
   getPendingApplications() async {
     try {
       final response = await _dio.get<dynamic>(
-        ApiEndpoints.pendingKycApplications,
+        ApiEndpoints.kyc,
+        queryParameters: const <String, dynamic>{'status': 'pending'},
       );
       final rawList = ApiResponseParser.unwrapList(response.data);
       return right(
@@ -55,20 +63,58 @@ class RemoteKycRepository implements KycRepository {
   ) async {
     try {
       final response = await _dio.post<dynamic>(
-        ApiEndpoints.kycApplications,
-        data: <String, dynamic>{
-          'organization_name': input.organizationName,
-          'category': input.category.name,
-          if (input.registrationNumber != null)
-            'registration_number': input.registrationNumber,
-          'address': input.address,
-          'contact_phone': input.contactPhone,
-          'beneficiary_count': input.beneficiaryCount,
-          'documents': [for (final doc in input.documents) doc.toJson()],
-        },
+        ApiEndpoints.kyc,
+        data: <String, dynamic>{'requestedRole': input.requestedRole.name},
       );
+      final created = KycApplication.fromJson(
+        ApiResponseParser.unwrapMap(response.data),
+      );
+
+      final registeredDocs = <KycDocument>[];
+      for (final doc in input.documents) {
+        final r2Key = (doc.r2Key ?? doc.filePath).trim();
+        if (r2Key.startsWith('kyc/')) {
+          final docResp = await _dio.post<dynamic>(
+            ApiEndpoints.kycDocuments(created.id),
+            data: <String, dynamic>{
+              'docType': doc.type.apiValue,
+              'r2Key': r2Key,
+              'mimeType': doc.mimeType,
+              'sizeBytes': doc.fileSizeBytes,
+            },
+          );
+          registeredDocs.add(
+            KycDocument.fromJson(ApiResponseParser.unwrapMap(docResp.data)),
+          );
+        }
+      }
+
       return right(
-        KycApplication.fromJson(ApiResponseParser.unwrapMap(response.data)),
+        registeredDocs.isEmpty
+            ? created
+            : created.copyWith(
+                documents: List<KycDocument>.unmodifiable(registeredDocs),
+              ),
+      );
+    } on DioException catch (e) {
+      return left(_mapError(e));
+    } on Object catch (e) {
+      return left(KycValidationFailure(e.toString()));
+    }
+  }
+
+  Future<Either<KycFailure, List<KycDocument>>> getDocuments(
+    String applicationId,
+  ) async {
+    try {
+      final response = await _dio.get<dynamic>(
+        ApiEndpoints.kycDocuments(applicationId),
+      );
+      final rawList = ApiResponseParser.unwrapList(response.data);
+      return right(
+        List<KycDocument>.unmodifiable([
+          for (final json in rawList) KycDocument.fromJson(json),
+        ]),
       );
     } on DioException catch (e) {
       return left(_mapError(e));
@@ -86,7 +132,6 @@ class RemoteKycRepository implements KycRepository {
     try {
       final response = await _dio.post<dynamic>(
         ApiEndpoints.approveKyc(applicationId),
-        data: <String, dynamic>{'daily_quota': dailyQuota},
       );
       return right(
         KycApplication.fromJson(ApiResponseParser.unwrapMap(response.data)),
@@ -126,7 +171,10 @@ class RemoteKycRepository implements KycRepository {
     try {
       final response = await _dio.get<dynamic>(ApiEndpoints.myDailyQuota);
       return right(
-        DailyDonationQuota.fromJson(ApiResponseParser.unwrapMap(response.data)),
+        DailyDonationQuota.fromJson(
+          ApiResponseParser.unwrapMap(response.data),
+          fallbackUserId: userId,
+        ),
       );
     } on DioException catch (e) {
       return left(_mapError(e));
@@ -140,19 +188,12 @@ class RemoteKycRepository implements KycRepository {
     required String userId,
     required int quantity,
   }) async {
-    try {
-      final response = await _dio.post<dynamic>(
-        ApiEndpoints.consumeDailyQuota,
-        data: <String, dynamic>{'quantity': quantity},
-      );
-      return right(
-        DailyDonationQuota.fromJson(ApiResponseParser.unwrapMap(response.data)),
-      );
-    } on DioException catch (e) {
-      return left(_mapError(e));
-    } on Object catch (e) {
-      return left(KycValidationFailure(e.toString()));
-    }
+    // Quota consumption is performed atomically by POST /reservations.
+    return left(
+      const KycValidationFailure(
+        'Pengurangan kuota dilakukan otomatis saat reservasi donasi.',
+      ),
+    );
   }
 
   @override
@@ -160,19 +201,12 @@ class RemoteKycRepository implements KycRepository {
     required String userId,
     required int quantity,
   }) async {
-    try {
-      final response = await _dio.post<dynamic>(
-        ApiEndpoints.refundDailyQuota,
-        data: <String, dynamic>{'quantity': quantity},
-      );
-      return right(
-        DailyDonationQuota.fromJson(ApiResponseParser.unwrapMap(response.data)),
-      );
-    } on DioException catch (e) {
-      return left(_mapError(e));
-    } on Object catch (e) {
-      return left(KycValidationFailure(e.toString()));
-    }
+    // Quota refund is performed atomically on reservation cancel/expiry.
+    return left(
+      const KycValidationFailure(
+        'Pengembalian kuota dilakukan otomatis saat pembatalan donasi.',
+      ),
+    );
   }
 
   KycFailure _mapError(DioException e) {

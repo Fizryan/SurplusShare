@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -53,7 +54,14 @@ class HiveCacheStore implements CacheStore {
       final expiresAtMs = envelope['expires_at'];
       if (!allowStale && expiresAtMs is int) {
         final nowMs = _clock().toUtc().millisecondsSinceEpoch;
-        if (nowMs >= expiresAtMs) return null;
+        if (nowMs >= expiresAtMs) {
+          // Keep recently-expired entries available for offline `allowStale`
+          // reads, but evict entries stale for >24h so cacheBox stays bounded.
+          if (nowMs - expiresAtMs >= const Duration(hours: 24).inMilliseconds) {
+            unawaited(_box.delete(key));
+          }
+          return null;
+        }
       }
 
       final payload = envelope['data'];

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/features/kyc/domain/models/kyc_document.dart';
 import 'package:surplus_share/features/kyc/domain/models/recipient_category.dart';
 import 'package:surplus_share/features/kyc/domain/policy/kyc_quota_policy.dart';
@@ -13,12 +14,14 @@ class SubmitKycInput {
     required this.contactPhone,
     required this.beneficiaryCount,
     required this.documents,
+    this.requestedRole = AppRole.verifiedRecipient,
     this.registrationNumber,
   });
 
   static final RegExp _phoneRegex = RegExp(r'^\+?[0-9]{10,15}$');
 
   final String userId;
+  final AppRole requestedRole;
   final String organizationName;
   final RecipientCategory category;
   final String? registrationNumber;

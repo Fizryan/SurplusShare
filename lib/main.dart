@@ -27,13 +27,18 @@ Future<void> main() async {
     await Hive.initFlutter();
     await Future.wait([
       Hive.openBox<dynamic>(HiveBoxes.settingsBox),
-      Hive.openBox<dynamic>(HiveBoxes.cacheBox),
+      Hive.openBox<dynamic>(
+        HiveBoxes.cacheBox,
+        compactionStrategy: (entries, deletedEntries) =>
+            deletedEntries > 20 && deletedEntries / entries > 0.2,
+      ),
     ]);
     FlutterNativeSplash.remove();
 
+    const logProviders = bool.fromEnvironment('LOG_PROVIDERS');
     runApp(
       ProviderScope(
-        observers: [if (kDebugMode) _RiverpodObserver(logger)],
+        observers: [if (kDebugMode && logProviders) _RiverpodObserver(logger)],
         child: const MainApp(),
       ),
     );
@@ -86,11 +91,11 @@ final class _RiverpodObserver extends ProviderObserver {
     Object? previousState,
     Object? newValue,
   ) {
-    _logger.d(
-      '[_RiverpodObserver] '
-      '${context.provider.name ?? context.provider.runtimeType}: '
-      '$previousState -> $newValue',
-    );
+    final label = context.provider.name ?? '${context.provider.runtimeType}';
+    if (label.contains('countdown') || label.contains('StreamProvider')) {
+      return;
+    }
+    _logger.d('[_RiverpodObserver] updated $label');
   }
 
   @override

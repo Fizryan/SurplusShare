@@ -73,4 +73,14 @@ abstract final class AppFormatters {
     AppRole.volunteer => 'Relawan',
     AppRole.admin => 'Admin',
   };
+
+  /// Formats a [DateTime] into a canonical UTC `YYYY-MM-DD` date string
+  /// matching Backend SPEC query parameters and daily quota keys.
+  static String formatUtcIsoDate(DateTime dateTime) {
+    final utc = dateTime.toUtc();
+    final y = utc.year.toString().padLeft(4, '0');
+    final m = utc.month.toString().padLeft(2, '0');
+    final d = utc.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
 }

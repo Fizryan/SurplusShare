@@ -50,6 +50,23 @@ abstract interface class ReservationRepository {
   Future<Either<ReservationFailure, List<Reservation>>>
   getReservationsForPartner(String partnerId);
 
+  Future<Either<ReservationFailure, Reservation>> getReservationById(
+    String reservationId,
+  );
+
+  Future<Either<ReservationFailure, String>> revealPickupPin({
+    required String reservationId,
+  });
+
+  Future<Either<ReservationFailure, Reservation>> unlockPickupPin({
+    required String reservationId,
+  });
+
+  Future<Either<ReservationFailure, List<HandoverReceipt>>> getMyReceipts();
+
+  Future<Either<ReservationFailure, List<HandoverReceipt>>>
+  getPartnerReceipts();
+
   Future<void> reconcileExpired();
 }
 
@@ -414,6 +431,69 @@ class InMemoryReservationRepository implements ReservationRepository {
         .where((r) => r.partnerId == partnerId)
         .toList(growable: false);
     return right(List<Reservation>.unmodifiable(list));
+  }
+
+  @override
+  Future<Either<ReservationFailure, Reservation>> getReservationById(
+    String reservationId,
+  ) async {
+    await reconcileExpired();
+    final idx = _reservations.indexWhere((r) => r.id == reservationId);
+    if (idx == -1) return left(const ReservationNotFoundFailure());
+    return right(_reservations[idx]);
+  }
+
+  @override
+  Future<Either<ReservationFailure, String>> revealPickupPin({
+    required String reservationId,
+  }) async {
+    await reconcileExpired();
+    final idx = _reservations.indexWhere((r) => r.id == reservationId);
+    if (idx == -1) return left(const ReservationNotFoundFailure());
+    final current = _reservations[idx];
+    if (current.status != ReservationStatus.confirmed) {
+      return left(
+        const ReservationValidationFailure(
+          'PIN hanya tersedia untuk reservasi yang sudah terkonfirmasi.',
+        ),
+      );
+    }
+    if (current.failedPinAttempts >= ReservationPolicy.maxPinAttempts) {
+      return left(const PinLockedFailure());
+    }
+    final pin = ReservationPolicy.generateUniquePin(
+      _activePinsForPartner(current.partnerId),
+    );
+    _reservations[idx] = current.copyWith(pickupPin: pin);
+    return right(pin);
+  }
+
+  @override
+  Future<Either<ReservationFailure, Reservation>> unlockPickupPin({
+    required String reservationId,
+  }) async {
+    final idx = _reservations.indexWhere((r) => r.id == reservationId);
+    if (idx == -1) return left(const ReservationNotFoundFailure());
+    final updated = _reservations[idx].copyWith(failedPinAttempts: 0);
+    _reservations[idx] = updated;
+    return right(updated);
+  }
+
+  @override
+  Future<Either<ReservationFailure, List<HandoverReceipt>>>
+  getMyReceipts() async {
+    return right(
+      List<HandoverReceipt>.unmodifiable([
+        for (final r in _reservations)
+          if (r.receipt != null) r.receipt!,
+      ]),
+    );
+  }
+
+  @override
+  Future<Either<ReservationFailure, List<HandoverReceipt>>>
+  getPartnerReceipts() {
+    return getMyReceipts();
   }
 
   @override

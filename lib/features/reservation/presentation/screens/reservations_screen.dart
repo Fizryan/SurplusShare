@@ -26,6 +26,7 @@ import 'package:surplus_share/features/reservation/domain/models/reservation.dar
 import 'package:surplus_share/features/reservation/domain/models/reservation_status.dart';
 import 'package:surplus_share/features/reservation/domain/policy/reservation_policy.dart';
 import 'package:surplus_share/features/reservation/presentation/provider/reservation_provider.dart';
+import 'package:surplus_share/features/reservation/presentation/screens/xendit_checkout_screen.dart';
 import 'package:surplus_share/features/reservation/presentation/widgets/pin_validation_sheet.dart';
 import 'package:surplus_share/features/reservation/presentation/widgets/reservation_card.dart';
 
@@ -82,16 +83,64 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
   }
 
   Future<void> _confirmPayment(String reservationId) async {
-    final ok = await ref
-        .read(reservationNotifierProvider.notifier)
-        .confirmPayment(reservationId);
-    if (!mounted) return;
+    final config = ref.read(apiConfigProvider);
+    final notifier = ref.read(reservationNotifierProvider.notifier);
     final snack = ref.read(snackbarServiceProvider);
-    if (ok) {
-      snack.showSuccess('Pembayaran dikonfirmasi! PIN siap digunakan.');
-    } else {
+
+    if (config.isDemoMode) {
+      final ok = await notifier.confirmPayment(reservationId);
+      if (!mounted) return;
+      if (ok) {
+        snack.showSuccess('Pembayaran dikonfirmasi! PIN siap digunakan.');
+      } else {
+        final err = ref.read(reservationNotifierProvider).failure;
+        snack.showError(err?.message ?? 'Gagal mengonfirmasi pembayaran.');
+      }
+      return;
+    }
+
+    final session = await notifier.createPaymentSession(reservationId);
+    if (!mounted) return;
+    if (session == null) {
       final err = ref.read(reservationNotifierProvider).failure;
-      snack.showError(err?.message ?? 'Gagal mengonfirmasi pembayaran.');
+      snack.showError(err?.message ?? 'Gagal membuat sesi pembayaran Xendit.');
+      return;
+    }
+
+    final baseUri = Uri.tryParse(config.baseUrl.trim());
+    final returnUrlBase = baseUri != null && baseUri.hasAuthority
+        ? '${baseUri.scheme}://${baseUri.authority}/payments'
+        : '';
+
+    final outcome = await Navigator.of(context).push<XenditCheckoutOutcome>(
+      MaterialPageRoute<XenditCheckoutOutcome>(
+        builder: (_) => XenditCheckoutScreen(
+          paymentUrl: session.checkoutUrl,
+          returnUrlBase: returnUrlBase,
+        ),
+      ),
+    );
+    if (!mounted) return;
+
+    if (outcome == XenditCheckoutOutcome.returnedCancel) {
+      snack.showInfo('Pembayaran dibatalkan.');
+      return;
+    }
+
+    final attempts = outcome == XenditCheckoutOutcome.returnedSuccess ? 10 : 1;
+    final confirmed = await notifier.pollUntilConfirmed(
+      reservationId,
+      maxAttempts: attempts,
+    );
+    if (!mounted) return;
+    if (confirmed) {
+      snack.showSuccess('Pembayaran berhasil! PIN pengambilan siap digunakan.');
+    } else if (outcome == XenditCheckoutOutcome.returnedSuccess) {
+      final err = ref.read(reservationNotifierProvider).failure;
+      snack.showInfo(
+        err?.message ??
+            'Menunggu konfirmasi pembayaran dari Xendit. Tarik untuk refresh.',
+      );
     }
   }
 

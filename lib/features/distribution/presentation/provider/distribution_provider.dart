@@ -72,7 +72,10 @@ class DistributionNotifier extends Notifier<DistributionState> {
 
   Future<void> loadTasks() async {
     state = state.copyWith(isLoading: true, clearFailure: true);
-    final result = await ref.read(distributionRepositoryProvider).getTasks();
+    final role = ref.read(currentClaimsProvider)?.role;
+    final result = await ref
+        .read(distributionRepositoryProvider)
+        .getTasks(role: role);
     if (!ref.mounted) return;
     result.fold(
       (failure) => state = state.copyWith(isLoading: false, failure: failure),
@@ -133,7 +136,10 @@ class DistributionNotifier extends Notifier<DistributionState> {
           .acceptTask(
             taskId: taskId,
             volunteerId: userId,
-            volunteerName: claims.displayName ?? 'Relawan',
+            volunteerName:
+                ref.read(effectiveDisplayNameProvider) ??
+                claims.displayName ??
+                'Relawan',
           ),
     );
   }
@@ -256,9 +262,14 @@ class DistributionNotifier extends Notifier<DistributionState> {
       () => ref.read(distributionRepositoryProvider).cancelTask(taskId: taskId),
     );
     if (ok && ref.mounted) {
-      await ref
-          .read(listingRepositoryProvider)
-          .releaseStock(listingId: target.listingId, quantity: target.portions);
+      if (ref.read(apiConfigProvider).isDemoMode) {
+        await ref
+            .read(listingRepositoryProvider)
+            .releaseStock(
+              listingId: target.listingId,
+              quantity: target.portions,
+            );
+      }
       await ref.read(listingNotifierProvider.notifier).loadListings();
     }
     return ok;

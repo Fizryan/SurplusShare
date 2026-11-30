@@ -49,8 +49,11 @@ Future<bool> bookOrClaimListing(
     quantity: quantity,
   );
   if (created != null) {
+    final pin = created.pickupPin?.trim();
     snack.showSuccess(
-      '$quantity porsi donasi diklaim! PIN: ${created.pickupPin}',
+      pin != null && pin.isNotEmpty
+          ? '$quantity porsi donasi diklaim! PIN: $pin'
+          : '$quantity porsi donasi diklaim! Cek kode PIN di tab Reservasi.',
     );
     return true;
   }

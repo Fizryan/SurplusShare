@@ -19,39 +19,42 @@ class HandoverReceipt {
   });
 
   factory fromJson(Map<String, dynamic> json) {
-    final rawChannel = json['channel'] as String? ?? '';
+    final rawChannel = json['channel'] as String?;
+    final orderCode =
+        (json['orderCode'] ?? json['order_code']) as String? ?? '';
+    final channel = rawChannel != null && rawChannel.trim().isNotEmpty
+        ? ListingChannel.fromApiValue(rawChannel)
+        : (orderCode.startsWith('DN-')
+              ? ListingChannel.donation
+              : ListingChannel.discount);
+
     return HandoverReceipt(
       receiptId:
-          json['receipt_id'] as String? ?? json['receiptId'] as String? ?? '',
+          (json['id'] ?? json['receiptId'] ?? json['receipt_id']) as String? ??
+          '',
       reservationId:
-          json['reservation_id'] as String? ??
-          json['reservationId'] as String? ??
-          '',
-      listingId:
-          json['listing_id'] as String? ?? json['listingId'] as String? ?? '',
+          (json['reservationId'] ?? json['reservation_id']) as String? ?? '',
+      listingId: (json['listingId'] ?? json['listing_id']) as String? ?? '',
       listingTitle:
-          json['listing_title'] as String? ??
-          json['listingTitle'] as String? ??
+          (json['title'] ?? json['listingTitle'] ?? json['listing_title'])
+              as String? ??
           '',
-      partnerId:
-          json['partner_id'] as String? ?? json['partnerId'] as String? ?? '',
+      partnerId: (json['partnerId'] ?? json['partner_id']) as String? ?? '',
       customerId:
-          json['customer_id'] as String? ?? json['customerId'] as String? ?? '',
-      verifiedByStaffId:
-          json['verified_by_staff_id'] as String? ??
-          json['verifiedByStaffId'] as String? ??
+          (json['consumerId'] ?? json['customerId'] ?? json['customer_id'])
+              as String? ??
           '',
-      channel: ListingChannel.values.firstWhere(
-        (e) => e.name == rawChannel,
-        orElse: () => ListingChannel.discount,
-      ),
-      quantity: (json['quantity'] as num?)?.toInt() ?? 0,
+      verifiedByStaffId:
+          (json['verifiedByStaffId'] ?? json['verified_by_staff_id'])
+              as String? ??
+          '',
+      channel: channel,
+      quantity: ((json['qty'] ?? json['quantity']) as num?)?.toInt() ?? 0,
       totalAmount:
-          (json['total_amount'] as num? ?? json['totalAmount'] as num?)
-              ?.toInt() ??
-          0,
+          ((json['totalAmount'] ?? json['total_amount']) as num?)?.toInt() ?? 0,
       handedOverAt: DateTime.parse(
-        (json['handed_over_at'] ?? json['handedOverAt']) as String,
+        (json['issuedAt'] ?? json['handedOverAt'] ?? json['handed_over_at'])
+            as String,
       ).toUtc(),
     );
   }

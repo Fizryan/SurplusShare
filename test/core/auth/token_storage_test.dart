@@ -39,6 +39,8 @@ void main() {
     test('getTokens returns AuthTokens when stored', () async {
       when(() => secureStorage.read(key: SecureTokenStorage.accessTokenKey))
           .thenAnswer((_) async => 'access-1');
+      when(() => secureStorage.read(key: SecureTokenStorage.sessionClaimsKey))
+          .thenAnswer((_) async => null);
 
       final result = await tokenStorage.getTokens();
 

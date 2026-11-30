@@ -8,6 +8,8 @@ class LoggerConfig {
     filter: ProductionFilter(),
     level: kReleaseMode ? Level.warning : Level.debug,
     printer: PrettyPrinter(
+      methodCount: 0,
+      errorMethodCount: 5,
       lineLength: 0,
       dateTimeFormat: DateTimeFormat.onlyTimeAndSinceStart,
     ),

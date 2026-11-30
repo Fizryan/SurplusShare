@@ -15,18 +15,37 @@ class PinnedLocation {
     required this.updatedAt,
   });
 
-  factory fromJson(Map<String, dynamic> json) {
-    final roleName = json['owner_role'] as String?;
+  factory fromJson(Map<String, dynamic> json, {AppRole? defaultRole}) {
+    final roleName = (json['owner_role'] ?? json['ownerRole']) as String?;
+    final rawPoint = json['point'];
+    final point = rawPoint is Map
+        ? GeoPoint.fromJson(Map<String, dynamic>.from(rawPoint))
+        : GeoPoint.fromJson(json);
+    final rawTime =
+        (json['updated_at'] ?? json['updatedAt'] ?? json['createdAt'])
+            as String?;
+    final address = json['address'] as String? ?? '';
+    final label =
+        (json['label'] ?? json['place_name'] ?? json['placeName']) as String?;
+
     return PinnedLocation(
-      ownerId: json['owner_id'] as String,
-      ownerRole: AppRole.values.firstWhere(
-        (r) => r.name == roleName,
-        orElse: () => AppRole.donorPartner,
-      ),
-      placeName: json['place_name'] as String,
-      address: json['address'] as String,
-      point: GeoPoint.fromJson(Map<String, dynamic>.from(json['point'] as Map)),
-      updatedAt: DateTime.parse(json['updated_at'] as String).toUtc(),
+      ownerId:
+          (json['userId'] ?? json['owner_id'] ?? json['ownerId'] ?? '')
+              as String,
+      ownerRole: roleName == null
+          ? (defaultRole ?? AppRole.donorPartner)
+          : AppRole.values.firstWhere(
+              (r) => r.name == roleName,
+              orElse: () => defaultRole ?? AppRole.donorPartner,
+            ),
+      placeName: (label != null && label.trim().isNotEmpty)
+          ? label.trim()
+          : address,
+      address: address,
+      point: point,
+      updatedAt: rawTime != null
+          ? DateTime.parse(rawTime).toUtc()
+          : DateTime.now().toUtc(),
     );
   }
 

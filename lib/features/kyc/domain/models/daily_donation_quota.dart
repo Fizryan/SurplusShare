@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
 
 @immutable
 class DailyDonationQuota {
@@ -9,19 +10,29 @@ class DailyDonationQuota {
     required this.usedToday,
   });
 
-  factory fromJson(Map<String, dynamic> json) {
+  factory fromJson(Map<String, dynamic> json, {String fallbackUserId = ''}) {
+    final used =
+        ((json['used'] ?? json['used_today'] ?? json['usedToday']) as num?)
+            ?.toInt() ??
+        0;
+    final rawLimit = (json['daily_limit'] ?? json['dailyLimit']) as num?;
+    final rawRemaining = json['remaining'] as num?;
+    final dailyLimit = rawLimit != null
+        ? rawLimit.toInt()
+        : (rawRemaining != null
+              ? used + rawRemaining.toInt()
+              : specDailyDonationQuota);
+
     return DailyDonationQuota(
-      userId: json['user_id'] as String? ?? json['userId'] as String? ?? '',
-      dateKey: json['date_key'] as String? ?? json['dateKey'] as String? ?? '',
-      dailyLimit:
-          (json['daily_limit'] as num? ?? json['dailyLimit'] as num?)
-              ?.toInt() ??
-          0,
-      usedToday:
-          (json['used_today'] as num? ?? json['usedToday'] as num?)?.toInt() ??
-          0,
+      userId: (json['user_id'] ?? json['userId']) as String? ?? fallbackUserId,
+      dateKey:
+          (json['day'] ?? json['date_key'] ?? json['dateKey']) as String? ?? '',
+      dailyLimit: dailyLimit,
+      usedToday: used,
     );
   }
+
+  static const int specDailyDonationQuota = 30;
 
   final String userId;
   final String dateKey;
@@ -50,13 +61,8 @@ class DailyDonationQuota {
   }
 
   /// Returns a canonical UTC date key (`YYYY-MM-DD`) used for daily resets.
-  static String dateKeyFor(DateTime dateTime) {
-    final utc = dateTime.toUtc();
-    final y = utc.year.toString().padLeft(4, '0');
-    final m = utc.month.toString().padLeft(2, '0');
-    final d = utc.day.toString().padLeft(2, '0');
-    return '$y-$m-$d';
-  }
+  static String dateKeyFor(DateTime dateTime) =>
+      AppFormatters.formatUtcIsoDate(dateTime);
 
   @override
   bool operator ==(Object other) {

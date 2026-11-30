@@ -8,6 +8,9 @@ TextTheme createTextTheme(
 ) {
   final baseTextTheme = Theme.of(context).textTheme;
   final bodyTextTheme = GoogleFonts.getTextTheme(bodyFontString, baseTextTheme);
+  if (displayFontString == bodyFontString) {
+    return bodyTextTheme;
+  }
   final displayTextTheme = GoogleFonts.getTextTheme(
     displayFontString,
     baseTextTheme,

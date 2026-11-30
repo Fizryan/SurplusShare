@@ -38,6 +38,26 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   bool _showSearch = false;
   String _searchQuery = '';
   _FeedSort _sort = _FeedSort.newest;
+  List<SurplusListing>? _lastRawListings;
+  String? _lastFilterQuery;
+  _FeedSort? _lastFilterSort;
+  List<SurplusListing> _cachedListings = const <SurplusListing>[];
+
+  List<SurplusListing> _getFilteredListings(List<SurplusListing> raw) {
+    if (identical(raw, _lastRawListings) &&
+        _searchQuery == _lastFilterQuery &&
+        _sort == _lastFilterSort) {
+      return _cachedListings;
+    }
+    _lastRawListings = raw;
+    _lastFilterQuery = _searchQuery;
+    _lastFilterSort = _sort;
+    return _cachedListings = _filterAndSort(
+      raw,
+      query: _searchQuery,
+      sort: _sort,
+    );
+  }
 
   @override
   void dispose() {
@@ -76,11 +96,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final rawListings = ref.watch(activeVisibleListingsProvider);
-    final listings = _filterAndSort(
-      rawListings,
-      query: _searchQuery,
-      sort: _sort,
-    );
+    final listings = _getFilteredListings(rawListings);
     final isLoading = ref.watch(
       listingNotifierProvider.select((state) => state.isLoading),
     );

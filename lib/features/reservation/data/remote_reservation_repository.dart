@@ -4,9 +4,11 @@ import 'package:surplus_share/core/network/api_endpoints.dart';
 import 'package:surplus_share/core/network/api_response_parser.dart';
 import 'package:surplus_share/features/listing/domain/models/surplus_listing.dart';
 import 'package:surplus_share/features/reservation/data/reservation_repository.dart';
+import 'package:surplus_share/features/reservation/domain/models/handover_receipt.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation_failure.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation_status.dart';
+import 'package:surplus_share/features/reservation/domain/policy/reservation_policy.dart';
 
 class RemoteReservationRepository implements ReservationRepository {
   const new({required this._dio});
@@ -21,12 +23,8 @@ class RemoteReservationRepository implements ReservationRepository {
     required PaymentMethod paymentMethod,
   }) {
     return _postSingle(
-      ApiEndpoints.discountReservation,
-      data: <String, dynamic>{
-        'listing_id': listing.id,
-        'quantity': quantity,
-        'payment_method': paymentMethod.name,
-      },
+      ApiEndpoints.reservations,
+      data: <String, dynamic>{'listingId': listing.id, 'qty': quantity},
     );
   }
 
@@ -38,8 +36,8 @@ class RemoteReservationRepository implements ReservationRepository {
     bool bypassQuota = false,
   }) {
     return _postSingle(
-      ApiEndpoints.donationReservation,
-      data: <String, dynamic>{'listing_id': listing.id, 'quantity': quantity},
+      ApiEndpoints.reservations,
+      data: <String, dynamic>{'listingId': listing.id, 'qty': quantity},
     );
   }
 
@@ -47,7 +45,9 @@ class RemoteReservationRepository implements ReservationRepository {
   Future<Either<ReservationFailure, Reservation>> confirmPayment({
     required String reservationId,
   }) {
-    return _postSingle(ApiEndpoints.confirmReservationPayment(reservationId));
+    // Payment confirmation arrives asynchronously via Xendit webhook;
+    // client polls GET /reservations/:id per Backend SPEC 2.4.3.
+    return getReservationById(reservationId);
   }
 
   @override
@@ -73,7 +73,7 @@ class RemoteReservationRepository implements ReservationRepository {
   Future<Either<ReservationFailure, List<Reservation>>> getReservationsForUser(
     String userId,
   ) {
-    return _getList(ApiEndpoints.myReservations);
+    return _getList(ApiEndpoints.reservations);
   }
 
   @override
@@ -83,8 +83,67 @@ class RemoteReservationRepository implements ReservationRepository {
   }
 
   @override
+  Future<Either<ReservationFailure, Reservation>> getReservationById(
+    String reservationId,
+  ) async {
+    try {
+      final response = await _dio.get<dynamic>(
+        ApiEndpoints.reservationById(reservationId),
+      );
+      return right(
+        Reservation.fromJson(ApiResponseParser.unwrapMap(response.data)),
+      );
+    } on DioException catch (e) {
+      return left(_mapError(e));
+    } on Object catch (e) {
+      return left(ReservationValidationFailure(e.toString()));
+    }
+  }
+
+  @override
+  Future<Either<ReservationFailure, String>> revealPickupPin({
+    required String reservationId,
+  }) async {
+    try {
+      final response = await _dio.post<dynamic>(
+        ApiEndpoints.reservationPin(reservationId),
+      );
+      final map = ApiResponseParser.unwrapMap(response.data);
+      final pin = (map['pin'] as String?)?.trim();
+      if (pin == null || pin.isEmpty) {
+        return left(
+          const ReservationValidationFailure('PIN tidak ditemukan di respons.'),
+        );
+      }
+      return right(pin);
+    } on DioException catch (e) {
+      return left(_mapError(e));
+    } on Object catch (e) {
+      return left(ReservationValidationFailure(e.toString()));
+    }
+  }
+
+  @override
+  Future<Either<ReservationFailure, Reservation>> unlockPickupPin({
+    required String reservationId,
+  }) {
+    return _postSingle(ApiEndpoints.unlockReservationPin(reservationId));
+  }
+
+  @override
+  Future<Either<ReservationFailure, List<HandoverReceipt>>> getMyReceipts() {
+    return _getReceipts(ApiEndpoints.myReceipts);
+  }
+
+  @override
+  Future<Either<ReservationFailure, List<HandoverReceipt>>>
+  getPartnerReceipts() {
+    return _getReceipts(ApiEndpoints.partnerReceipts);
+  }
+
+  @override
   Future<void> reconcileExpired() async {
-    // Server-side cron / transactional checks reconcile expired reservations.
+    // Backend SPEC 2.3 performs lazy expiry automatically on every read/write.
   }
 
   Future<Either<ReservationFailure, Reservation>> _postSingle(
@@ -121,6 +180,24 @@ class RemoteReservationRepository implements ReservationRepository {
     }
   }
 
+  Future<Either<ReservationFailure, List<HandoverReceipt>>> _getReceipts(
+    String path,
+  ) async {
+    try {
+      final response = await _dio.get<dynamic>(path);
+      final rawList = ApiResponseParser.unwrapList(response.data);
+      return right(
+        List<HandoverReceipt>.unmodifiable([
+          for (final json in rawList) HandoverReceipt.fromJson(json),
+        ]),
+      );
+    } on DioException catch (e) {
+      return left(_mapError(e));
+    } on Object catch (e) {
+      return left(ReservationValidationFailure(e.toString()));
+    }
+  }
+
   ReservationFailure _mapError(DioException e) {
     final status = e.response?.statusCode;
     final code = ApiResponseParser.extractErrorCode(e);
@@ -136,8 +213,16 @@ class RemoteReservationRepository implements ReservationRepository {
     if (code == 'PIN_LOCKED' || status == 423) {
       return PinLockedFailure(message);
     }
+    final data = e.response?.data;
+    if (status == 409 && data is Map && data['attempts'] is num) {
+      final attempts = (data['attempts'] as num).toInt();
+      final remaining = (ReservationPolicy.maxPinAttempts - attempts).clamp(
+        0,
+        ReservationPolicy.maxPinAttempts,
+      );
+      return InvalidPinFailure(remainingAttempts: remaining);
+    }
     if (code == 'INVALID_PIN') {
-      final data = e.response?.data;
       final remaining = data is Map && data['remaining_attempts'] is num
           ? (data['remaining_attempts'] as num).toInt()
           : 0;

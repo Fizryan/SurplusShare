@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
@@ -7,6 +9,8 @@ import 'package:surplus_share/core/time/clock_provider.dart';
 import 'package:surplus_share/core/utils/constants/box_strings.dart';
 import 'package:surplus_share/features/listing/domain/models/surplus_listing.dart';
 import 'package:surplus_share/features/listing/presentation/provider/listing_provider.dart';
+import 'package:surplus_share/features/location/data/device_push_token_service.dart';
+import 'package:surplus_share/features/location/data/favorite_repository.dart';
 import 'package:surplus_share/features/location/data/location_service.dart';
 import 'package:surplus_share/features/location/data/push_notification_dispatcher.dart';
 import 'package:surplus_share/features/location/domain/models/geo_point.dart';
@@ -160,6 +164,7 @@ class LocationNotifier extends Notifier<LocationState> {
             );
         if (!ref.mounted) return true;
         state = state.copyWith(isLocating: false, currentLocation: point);
+        _syncLastKnownLocation(point);
         return true;
       },
     );
@@ -182,7 +187,17 @@ class LocationNotifier extends Notifier<LocationState> {
       currentLocation: point,
       clearFailure: true,
     );
+    _syncLastKnownLocation(point);
     return true;
+  }
+
+  void _syncLastKnownLocation(GeoPoint point) {
+    if (ref.read(apiConfigProvider).isDemoMode) return;
+    unawaited(
+      ref
+          .read(devicePushTokenServiceProvider)
+          .updateLastKnownLocation(lat: point.latitude, lng: point.longitude),
+    );
   }
 
   Future<bool> openLocationSettings() {
@@ -205,20 +220,65 @@ class LocationNotifier extends Notifier<LocationState> {
     );
   }
 
-  /// Toggles a partner as favorite and persists the updated set to cache.
+  /// Toggles a partner as favorite, persists the updated set to cache, and
+  /// syncs with `POST/DELETE /favorites` in non-demo mode (rolling back on
+  /// remote error).
   Future<void> toggleFavoritePartner(String partnerId) async {
-    final next = Set<String>.of(state.favoritePartnerIds);
-    if (!next.add(partnerId)) {
+    final previous = state.favoritePartnerIds;
+    final next = Set<String>.of(previous);
+    final added = next.add(partnerId);
+    if (!added) {
       next.remove(partnerId);
     }
     final immutable = Set<String>.unmodifiable(next);
-    state = state.copyWith(favoritePartnerIds: immutable);
+    state = state.copyWith(favoritePartnerIds: immutable, clearFailure: true);
     final userId = ref.read(currentUserIdProvider);
-    if (userId == null) return;
-    await ref.read(cacheStoreProvider).writeJson(
-      CacheKeys.favoritePartnersFor(userId),
-      {'partner_ids': immutable.toList(growable: false)},
-    );
+    if (userId != null) {
+      await ref.read(cacheStoreProvider).writeJson(
+        CacheKeys.favoritePartnersFor(userId),
+        {'partner_ids': immutable.toList(growable: false)},
+      );
+    }
+    if (!ref.read(apiConfigProvider).isDemoMode && ref.mounted) {
+      final repo = ref.read(favoriteRepositoryProvider);
+      final result = added
+          ? await repo.addFavorite(partnerId)
+          : await repo.removeFavorite(partnerId);
+      if (!ref.mounted) return;
+      await result.fold<Future<void>>((err) async {
+        state = state.copyWith(
+          favoritePartnerIds: previous,
+          failure: LocationUnknownFailure(err),
+        );
+        if (userId != null) {
+          await ref.read(cacheStoreProvider).writeJson(
+            CacheKeys.favoritePartnersFor(userId),
+            {'partner_ids': previous.toList(growable: false)},
+          );
+        }
+      }, (_) async {});
+    }
+  }
+
+  /// Refreshes favorite partner IDs from `GET /favorites` in non-demo mode.
+  Future<void> syncFavoritesFromServer() async {
+    if (ref.read(apiConfigProvider).isDemoMode) return;
+    final result = await ref.read(favoriteRepositoryProvider).getFavorites();
+    if (!ref.mounted) return;
+    await result.fold<Future<void>>((_) async {}, (favorites) async {
+      final ids = Set<String>.unmodifiable({
+        for (final fav in favorites)
+          if (fav.partnerId.isNotEmpty) fav.partnerId,
+      });
+      state = state.copyWith(favoritePartnerIds: ids);
+      final userId = ref.read(currentUserIdProvider);
+      if (userId != null) {
+        await ref.read(cacheStoreProvider).writeJson(
+          CacheKeys.favoritePartnersFor(userId),
+          {'partner_ids': ids.toList(growable: false)},
+        );
+      }
+    });
   }
 
   /// Evaluates a newly published surplus listing and dispatches a real-time
@@ -246,7 +306,10 @@ class LocationNotifier extends Notifier<LocationState> {
     await ref.read(pushNotificationDispatcherProvider).dispatch(event);
     if (!ref.mounted) return event;
     state = state.copyWith(
-      recentNotifications: [event, ...state.recentNotifications],
+      recentNotifications: [
+        event,
+        ...state.recentNotifications,
+      ].take(50).toList(growable: false),
     );
     return event;
   }

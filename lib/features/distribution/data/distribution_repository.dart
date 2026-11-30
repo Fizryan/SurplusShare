@@ -1,5 +1,6 @@
 import 'package:fpdart/fpdart.dart';
 import 'package:surplus_share/core/auth/dummy/dummy_auth_repository.dart';
+import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
 import 'package:surplus_share/features/distribution/domain/models/distribution_failure.dart';
 import 'package:surplus_share/features/distribution/domain/models/distribution_task.dart';
@@ -8,7 +9,9 @@ import 'package:surplus_share/features/reservation/domain/policy/reservation_pol
 import 'package:uuid/uuid.dart';
 
 abstract interface class DistributionRepository {
-  Future<Either<DistributionFailure, List<DistributionTask>>> getTasks();
+  Future<Either<DistributionFailure, List<DistributionTask>>> getTasks({
+    AppRole? role,
+  });
 
   Future<Either<DistributionFailure, DistributionTask>> createTask(
     CreateDistributionInput input,
@@ -62,7 +65,9 @@ class InMemoryDistributionRepository implements DistributionRepository {
   final Clock _clock;
 
   @override
-  Future<Either<DistributionFailure, List<DistributionTask>>> getTasks() async {
+  Future<Either<DistributionFailure, List<DistributionTask>>> getTasks({
+    AppRole? role,
+  }) async {
     return right(List<DistributionTask>.unmodifiable(_items));
   }
 

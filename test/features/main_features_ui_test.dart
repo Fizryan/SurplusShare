@@ -14,6 +14,7 @@ import 'package:surplus_share/core/theme/green/green_theme.dart';
 import 'package:surplus_share/core/theme/theme_notifier.dart';
 import 'package:surplus_share/core/theme/theme_state.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
+import 'package:surplus_share/features/impact/data/csr_pdf_report_generator.dart';
 import 'package:surplus_share/features/impact/presentation/provider/impact_provider.dart';
 import 'package:surplus_share/features/impact/presentation/screens/impact_profile_screen.dart';
 import 'package:surplus_share/features/kyc/presentation/provider/kyc_provider.dart';
@@ -97,6 +98,9 @@ ProviderContainer _makeContainer(DateTime now) {
             '/mock/surplus_share_reports/$fileName',
       ),
       pdfFileOpenerProvider.overrideWithValue((filePath) async => true),
+      csrReportGeneratorProvider.overrideWithValue(
+        const PdfCsrReportGenerator(useIsolate: false),
+      ),
     ],
   );
 }

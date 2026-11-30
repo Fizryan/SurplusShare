@@ -8,6 +8,7 @@ import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
 import 'package:surplus_share/core/utils/pdf_file_storage_service.dart';
 import 'package:surplus_share/features/distribution/presentation/provider/distribution_provider.dart';
 import 'package:surplus_share/features/impact/data/csr_pdf_report_generator.dart';
+import 'package:surplus_share/features/impact/data/csr_report_repository.dart';
 import 'package:surplus_share/features/impact/data/volunteer_certificate_pdf_generator.dart';
 import 'package:surplus_share/features/impact/domain/models/csr_report_data.dart';
 import 'package:surplus_share/features/impact/domain/models/impact_failure.dart';
@@ -61,7 +62,7 @@ class CsrReportState {
     if (identical(this, other)) return true;
     return other is CsrReportState &&
         other.lastReportData == lastReportData &&
-        listEquals(other.lastPdfBytes, lastPdfBytes) &&
+        identical(other.lastPdfBytes, lastPdfBytes) &&
         other.lastSavedPath == lastSavedPath &&
         other.isGenerating == isGenerating &&
         other.failure == failure;
@@ -236,9 +237,29 @@ class CsrReportNotifier extends Notifier<CsrReportState> {
         receipts: List<HandoverReceipt>.unmodifiable(receipts),
       );
 
-      final bytes = await ref
-          .read(csrReportGeneratorProvider)
-          .generatePdf(reportData);
+      final remoteCsrRepo = ref.read(csrReportRepositoryProvider);
+      final Uint8List bytes;
+      if (remoteCsrRepo != null) {
+        final remotePdf = await remoteCsrRepo.exportReportPdf(
+          from: periodStart,
+          to: periodEnd,
+        );
+        final remoteBytes = remotePdf.fold<Uint8List?>((err) {
+          if (ref.mounted) {
+            state = state.copyWith(
+              isGenerating: false,
+              failure: ImpactExportFailure(err),
+            );
+          }
+          return null;
+        }, (pdfBytes) => pdfBytes);
+        if (remoteBytes == null) return null;
+        bytes = remoteBytes;
+      } else {
+        bytes = await ref
+            .read(csrReportGeneratorProvider)
+            .generatePdf(reportData);
+      }
       String? savedPath;
       try {
         savedPath = await ref.read(pdfFileSaverProvider)(
@@ -351,7 +372,7 @@ class VolunteerCertificateState {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     return other is VolunteerCertificateState &&
-        listEquals(other.lastPdfBytes, lastPdfBytes) &&
+        identical(other.lastPdfBytes, lastPdfBytes) &&
         other.lastSavedPath == lastSavedPath &&
         other.isGenerating == isGenerating &&
         other.errorMessage == errorMessage;

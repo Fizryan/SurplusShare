@@ -36,7 +36,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final isLoading = ref.watch(
       authNotifierProvider.select((state) => state is AuthLoading),
     );
-    final isDebugDemo = ref.watch(apiConfigProvider).isDemoMode;
+    final apiConfig = ref.watch(apiConfigProvider);
+    final isDebugDemo = apiConfig.isDemoMode;
+    final hasHybridGoogleOAuth =
+        isDebugDemo &&
+        (apiConfig.effectiveGoogleServerClientId != null ||
+            apiConfig.effectiveGoogleClientId != null);
     listenAuthError(ref);
 
     return AuthShell(
@@ -140,7 +145,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(
                   child: Text(
-                    'Mode Demo Lokal — Pilih Role Akun Google',
+                    hasHybridGoogleOAuth
+                        ? 'Google Sign-In (Data Lokal) — Pilih Role Sesi'
+                        : 'Mode Demo Lokal — Pilih Role Akun Google',
                     style: textTheme.labelMedium?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                       fontWeight: FontWeight.w600,

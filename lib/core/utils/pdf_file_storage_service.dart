@@ -39,9 +39,7 @@ abstract final class PdfFileStorageService {
     final safeName = sanitizeFileName(fileName);
     final root = baseDirectory ?? await getApplicationDocumentsDirectory();
     final folder = Directory(p.join(root.path, reportsFolderName));
-    if (!folder.existsSync()) {
-      await folder.create(recursive: true);
-    }
+    await folder.create(recursive: true);
     final file = File(p.join(folder.path, safeName));
     await file.writeAsBytes(bytes, flush: true);
     return file.path;

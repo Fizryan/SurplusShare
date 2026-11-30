@@ -2,16 +2,76 @@ import 'package:flutter/foundation.dart';
 import 'package:surplus_share/features/listing/domain/models/pickup_window.dart';
 
 enum HalalStatus {
-  halalCertified,
-  halalFriendly,
-  nonHalal;
+  halalCertified('certified'),
+  halalFriendly('friendly'),
+  nonHalal('nonhalal');
+
+  new(this.apiValue);
+
+  final String apiValue;
 
   bool get isHalal => this != HalalStatus.nonHalal;
+
+  static HalalStatus fromApiValue(String? raw) {
+    final normalized = raw?.trim().toLowerCase();
+    return switch (normalized) {
+      'certified' ||
+      'halalcertified' ||
+      'halal_certified' => HalalStatus.halalCertified,
+      'nonhalal' || 'non_halal' => HalalStatus.nonHalal,
+      _ => HalalStatus.halalFriendly,
+    };
+  }
 }
 
-enum FoodCategory { readyToEat, bakery, rawIngredients, beverages }
+enum FoodCategory {
+  readyToEat('prepared'),
+  bakery('bakery'),
+  rawIngredients('raw'),
+  beverages('beverages');
 
-enum FoodAllergen { peanuts, dairy, seafood, eggs, gluten, soy }
+  new(this.apiValue);
+
+  final String apiValue;
+
+  static FoodCategory fromApiValue(String? raw) {
+    final normalized = raw?.trim().toLowerCase();
+    return switch (normalized) {
+      'bakery' => FoodCategory.bakery,
+      'raw' ||
+      'rawingredients' ||
+      'raw_ingredients' => FoodCategory.rawIngredients,
+      'beverages' => FoodCategory.beverages,
+      _ => FoodCategory.readyToEat,
+    };
+  }
+}
+
+enum FoodAllergen {
+  peanuts('peanut'),
+  dairy('dairy'),
+  seafood('seafood'),
+  eggs('egg'),
+  gluten('gluten'),
+  soy('soy');
+
+  new(this.apiValue);
+
+  final String apiValue;
+
+  static FoodAllergen? fromApiValue(String? raw) {
+    final normalized = raw?.trim().toLowerCase();
+    return switch (normalized) {
+      'peanut' || 'peanuts' => FoodAllergen.peanuts,
+      'dairy' => FoodAllergen.dairy,
+      'seafood' => FoodAllergen.seafood,
+      'egg' || 'eggs' => FoodAllergen.eggs,
+      'gluten' => FoodAllergen.gluten,
+      'soy' => FoodAllergen.soy,
+      _ => null,
+    };
+  }
+}
 
 @immutable
 class FoodSafetyDeclaration {
@@ -25,31 +85,28 @@ class FoodSafetyDeclaration {
   });
 
   factory fromJson(Map<String, dynamic> json) {
-    final halalName = json['halal_status'] as String?;
+    final halalName = (json['halal'] ?? json['halal_status']) as String?;
     final categoryName = json['category'] as String?;
     final rawAllergens = json['allergens'];
     final parsedAllergens = <FoodAllergen>{};
     if (rawAllergens is List) {
       for (final name in rawAllergens.whereType<String>()) {
-        for (final a in FoodAllergen.values) {
-          if (a.name == name) parsedAllergens.add(a);
-        }
+        final parsed = FoodAllergen.fromApiValue(name);
+        if (parsed != null) parsedAllergens.add(parsed);
       }
     }
 
+    final rawSafeUntil = (json['safeUntil'] ?? json['safe_until']) as String;
+    final rawHygienist = json['hygienist'] ?? json['hygiene_confirmed'];
+    final rawNote = (json['note'] ?? json['storage_note']) as String?;
+
     return FoodSafetyDeclaration(
-      halalStatus: HalalStatus.values.firstWhere(
-        (v) => v.name == halalName,
-        orElse: () => HalalStatus.halalFriendly,
-      ),
-      category: FoodCategory.values.firstWhere(
-        (v) => v.name == categoryName,
-        orElse: () => FoodCategory.readyToEat,
-      ),
+      halalStatus: HalalStatus.fromApiValue(halalName),
+      category: FoodCategory.fromApiValue(categoryName),
       allergens: Set<FoodAllergen>.unmodifiable(parsedAllergens),
-      safeUntil: DateTime.parse(json['safe_until'] as String).toUtc(),
-      hygieneConfirmed: json['hygiene_confirmed'] == true,
-      storageNote: json['storage_note'] as String?,
+      safeUntil: DateTime.parse(rawSafeUntil).toUtc(),
+      hygieneConfirmed: rawHygienist == true || rawHygienist == 1,
+      storageNote: rawNote,
     );
   }
 
