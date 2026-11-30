@@ -71,6 +71,8 @@ class DistributionTask {
     required this.portions,
     required this.status,
     required this.createdAt,
+    this._orderCode,
+    this.isSelfPickup = false,
     this.volunteerId,
     this.volunteerName,
     this.pickupPin,
@@ -83,8 +85,15 @@ class DistributionTask {
 
   factory fromJson(Map<String, dynamic> json) {
     final statusName = json['status'] as String?;
+    final id = json['id'] as String;
+    final rawCode =
+        json['order_code'] as String? ?? json['orderCode'] as String?;
     return DistributionTask(
-      id: json['id'] as String,
+      id: id,
+      orderCode: rawCode != null && rawCode.trim().isNotEmpty
+          ? rawCode.trim()
+          : deriveOrderCode(id),
+      isSelfPickup: json['is_self_pickup'] as bool? ?? false,
       listingId: json['listing_id'] as String,
       listingTitle: json['listing_title'] as String,
       partnerId: json['partner_id'] as String,
@@ -117,7 +126,11 @@ class DistributionTask {
   }
 
   final String id;
+  final String? _orderCode;
+  final bool isSelfPickup;
   final String listingId;
+
+  String get orderCode => _orderCode ?? deriveOrderCode(id);
   final String listingTitle;
   final String partnerId;
   final String partnerName;
@@ -139,12 +152,21 @@ class DistributionTask {
   final DateTime? pickedUpAt;
   final DateTime? deliveredAt;
 
+  static String deriveOrderCode(String id) {
+    final cleaned = id.replaceAll(RegExp('[^a-zA-Z0-9]'), '').toUpperCase();
+    final suffix = cleaned.length >= 4
+        ? cleaned.substring(cleaned.length - 4)
+        : cleaned.padLeft(4, '0');
+    return 'DIST-$suffix';
+  }
+
   bool get canCancel =>
       status == DistributionStatus.open ||
       status == DistributionStatus.accepted;
 
   DistributionTask copyWith({
     DistributionStatus? status,
+    bool? isSelfPickup,
     String? volunteerId,
     String? volunteerName,
     String? pickupPin,
@@ -156,6 +178,8 @@ class DistributionTask {
   }) {
     return DistributionTask(
       id: id,
+      orderCode: orderCode,
+      isSelfPickup: isSelfPickup ?? this.isSelfPickup,
       listingId: listingId,
       listingTitle: listingTitle,
       partnerId: partnerId,
@@ -182,6 +206,8 @@ class DistributionTask {
 
   Map<String, dynamic> toJson() => {
     'id': id,
+    'order_code': orderCode,
+    'is_self_pickup': isSelfPickup,
     'listing_id': listingId,
     'listing_title': listingTitle,
     'partner_id': partnerId,
@@ -210,6 +236,8 @@ class DistributionTask {
     if (identical(this, other)) return true;
     return other is DistributionTask &&
         other.id == id &&
+        other.orderCode == orderCode &&
+        other.isSelfPickup == isSelfPickup &&
         other.listingId == listingId &&
         other.listingTitle == listingTitle &&
         other.partnerId == partnerId &&
@@ -236,6 +264,8 @@ class DistributionTask {
   @override
   int get hashCode => Object.hashAll([
     id,
+    orderCode,
+    isSelfPickup,
     listingId,
     listingTitle,
     partnerId,

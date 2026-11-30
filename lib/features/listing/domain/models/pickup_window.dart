@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
 
 enum PickupPhase { upcoming, open, expired }
 
@@ -84,13 +85,16 @@ class PickupWindow {
     return null;
   }
 
-  /// Formats the pickup window range, e.g. `21:00 - 22:00` or
-  /// `23:00 - 00:30 (+1 hari)` when crossing midnight.
+  /// Formats the pickup window range in Jakarta WIB (UTC+7) when
+  /// [useLocalTime] is `true`, e.g. `18:00 - 20:00 WIB` or
+  /// `23:00 - 00:30 WIB (+1 hari)` when crossing midnight.
+  /// When [useLocalTime] is `false`, returns raw UTC `HH:mm - HH:mm`.
   String formatWindowRange({bool useLocalTime = true}) {
-    final s = useLocalTime ? start.toLocal() : start.toUtc();
-    final e = useLocalTime ? end.toLocal() : end.toUtc();
+    final s = useLocalTime ? AppFormatters.toWib(start) : start.toUtc();
+    final e = useLocalTime ? AppFormatters.toWib(end) : end.toUtc();
     final crossesDay = s.year != e.year || s.month != e.month || s.day != e.day;
-    final range = '${_hhmm(s)} - ${_hhmm(e)}';
+    final suffix = useLocalTime ? ' WIB' : '';
+    final range = '${_hhmm(s)} - ${_hhmm(e)}$suffix';
     return crossesDay ? '$range (+1 hari)' : range;
   }
 

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
+import 'package:surplus_share/core/shared/widgets/app_brand_logo.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 
 class UnauthorizedScreen extends ConsumerWidget {
@@ -23,6 +24,8 @@ class UnauthorizedScreen extends ConsumerWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  const AppBrandLogo(size: 48),
+                  const SizedBox(height: AppSpacing.lg),
                   Container(
                     width: 56,
                     height: 56,

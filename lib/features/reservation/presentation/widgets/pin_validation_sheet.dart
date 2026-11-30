@@ -1,22 +1,21 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
-import 'package:surplus_share/core/theme/app_tokens.dart';
-import 'package:surplus_share/features/auth/presentation/widgets/auth_submit_button.dart';
-import 'package:surplus_share/features/reservation/domain/policy/reservation_policy.dart';
+import 'package:surplus_share/core/shared/widgets/handover_pin_widgets.dart';
 import 'package:surplus_share/features/reservation/presentation/provider/reservation_provider.dart';
 
 class PinValidationSheet extends ConsumerStatefulWidget {
   const new({
     required this.reservationId,
     required this.listingTitle,
+    this.orderCode,
     super.key,
   });
 
   final String reservationId;
   final String listingTitle;
+  final String? orderCode;
 
   @override
   ConsumerState<PinValidationSheet> createState() => _PinValidationSheetState();
@@ -30,6 +29,20 @@ class _PinValidationSheetState extends ConsumerState<PinValidationSheet> {
   void dispose() {
     _pinController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pasteFromQr() async {
+    final res = await HandoverPinFormSection.pasteQrFromClipboard(
+      controller: _pinController,
+      expectedOrderCode: widget.orderCode,
+    );
+    if (!mounted) return;
+    final snack = ref.read(snackbarServiceProvider);
+    if (res.ok) {
+      snack.showInfo(res.message);
+    } else {
+      snack.showError(res.message);
+    }
   }
 
   Future<void> _submit() async {
@@ -61,46 +74,22 @@ class _PinValidationSheetState extends ConsumerState<PinValidationSheet> {
 
     return AppBottomSheetScaffold(
       title: 'Validasi PIN Serah Terima',
-      subtitle: widget.listingTitle,
+      subtitle: widget.orderCode != null
+          ? '#${widget.orderCode} • ${widget.listingTitle}'
+          : widget.listingTitle,
       child: Form(
         key: _formKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextFormField(
-              key: const Key('pin_validation_input'),
-              controller: _pinController,
-              enabled: !isLoading,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              maxLength: ReservationPolicy.pinLength,
-              decoration: const InputDecoration(
-                labelText: 'Masukkan 6 Digit PIN Pelanggan',
-                prefixIcon: Icon(Icons.pin_outlined),
-              ),
-              validator: (value) {
-                final digits = value?.trim() ?? '';
-                if (!RegExp(
-                  r'^\d{'
-                  '${ReservationPolicy.pinLength}'
-                  r'}$',
-                ).hasMatch(digits)) {
-                  return 'PIN harus terdiri dari '
-                      '${ReservationPolicy.pinLength} digit angka.';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: AppSpacing.md),
-            AuthSubmitButton(
-              key: const Key('pin_validation_submit'),
-              label: 'Verifikasi & Selesaikan',
-              isLoading: isLoading,
-              onPressed: _submit,
-            ),
-          ],
+        child: HandoverPinFormSection(
+          controller: _pinController,
+          fieldLabel: 'Masukkan 6 Digit PIN Pelanggan',
+          buttonLabel: 'Verifikasi & Selesaikan',
+          isLoading: isLoading,
+          inputKey: const Key('pin_validation_input'),
+          pasteKey: const Key('pin_validation_paste_qr'),
+          submitKey: const Key('pin_validation_submit'),
+          onPasteQr: _pasteFromQr,
+          onSubmit: _submit,
         ),
       ),
     );

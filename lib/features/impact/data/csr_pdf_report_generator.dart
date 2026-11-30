@@ -1,8 +1,9 @@
 import 'dart:typed_data';
 
-import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
+import 'package:surplus_share/core/utils/pdf_file_storage_service.dart';
 import 'package:surplus_share/features/impact/domain/models/csr_report_data.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
 
@@ -15,13 +16,14 @@ class PdfCsrReportGenerator implements CsrReportGenerator {
   const new();
 
   @override
-  Future<Uint8List> generatePdf(CsrReportData data) {
+  Future<Uint8List> generatePdf(CsrReportData data) async {
+    final logoBytes = await PdfFileStorageService.loadBrandLogoBytes();
+    final logoImage = logoBytes != null ? pw.MemoryImage(logoBytes) : null;
+
     final doc = pw.Document(
       title: 'Laporan CSR & ESG - ${data.organizationName}',
       author: 'Surplus Share',
     );
-    final dateFormat = DateFormat('yyyy-MM-dd');
-    final dateTimeFormat = DateFormat('yyyy-MM-dd HH:mm');
     final summary = data.summary;
 
     doc.addPage(
@@ -29,17 +31,33 @@ class PdfCsrReportGenerator implements CsrReportGenerator {
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(32),
         build: (context) => [
-          pw.Text(
-            'LAPORAN DAMPAK CSR & ESG',
-            style: const pw.TextStyle(
-              fontSize: 18,
-              color: PdfColors.teal900,
-            ).copyWith(fontWeight: pw.FontWeight.bold),
-          ),
-          pw.SizedBox(height: 4),
-          pw.Text(
-            'Surplus Share - Food Rescue & Zero Hunger Program',
-            style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700),
+          pw.Row(
+            children: [
+              if (logoImage != null) ...[
+                pw.Image(logoImage, width: 42, height: 42),
+                pw.SizedBox(width: 12),
+              ],
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    'LAPORAN DAMPAK CSR & ESG',
+                    style: const pw.TextStyle(
+                      fontSize: 18,
+                      color: PdfColors.teal900,
+                    ).copyWith(fontWeight: pw.FontWeight.bold),
+                  ),
+                  pw.SizedBox(height: 4),
+                  pw.Text(
+                    'Surplus Share - Food Rescue & Zero Hunger Program',
+                    style: const pw.TextStyle(
+                      fontSize: 10,
+                      color: PdfColors.grey700,
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
           pw.Divider(height: 24, color: PdfColors.grey400),
           pw.Row(
@@ -63,8 +81,8 @@ class PdfCsrReportGenerator implements CsrReportGenerator {
                 crossAxisAlignment: pw.CrossAxisAlignment.end,
                 children: [
                   pw.Text(
-                    'Periode: ${dateFormat.format(data.periodStart.toUtc())} '
-                    's/d ${dateFormat.format(data.periodEnd.toUtc())}',
+                    'Periode: ${AppFormatters.formatWibDate(data.periodStart)} '
+                    's/d ${AppFormatters.formatWibDate(data.periodEnd)}',
                     style: const pw.TextStyle(fontSize: 9),
                   ),
                   pw.Text(
@@ -73,7 +91,7 @@ class PdfCsrReportGenerator implements CsrReportGenerator {
                   ),
                   pw.Text(
                     'Dicetak: '
-                    '${dateTimeFormat.format(data.generatedAt.toUtc())} UTC',
+                    '${AppFormatters.formatWibDateTime(data.generatedAt)}',
                     style: const pw.TextStyle(fontSize: 9),
                   ),
                 ],
@@ -132,7 +150,7 @@ class PdfCsrReportGenerator implements CsrReportGenerator {
                 color: PdfColors.grey200,
               ),
               headers: const [
-                'Tanggal (UTC)',
+                'Tanggal (WIB)',
                 'Item',
                 'Channel',
                 'Porsi',
@@ -141,7 +159,7 @@ class PdfCsrReportGenerator implements CsrReportGenerator {
               data: [
                 for (final r in data.receipts)
                   [
-                    dateTimeFormat.format(r.handedOverAt.toUtc()),
+                    AppFormatters.formatWibDateTime(r.handedOverAt),
                     r.listingTitle,
                     if (r.channel == ListingChannel.donation)
                       'Donasi'
@@ -168,6 +186,6 @@ class PdfCsrReportGenerator implements CsrReportGenerator {
       ),
     );
 
-    return doc.save();
+    return await doc.save();
   }
 }

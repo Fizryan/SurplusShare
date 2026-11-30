@@ -7,6 +7,7 @@ import 'package:surplus_share/features/listing/domain/models/create_listing_inpu
 import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_failure.dart';
 import 'package:surplus_share/features/listing/domain/models/surplus_listing.dart';
+import 'package:surplus_share/features/listing/domain/models/update_listing_input.dart';
 
 class RemoteListingRepository implements ListingRepository {
   const new({required this._dio});
@@ -62,6 +63,8 @@ class RemoteListingRepository implements ListingRepository {
           if (input.address != null && input.address!.trim().isNotEmpty)
             'address': input.address!.trim(),
           if (input.location != null) 'location': input.location!.toJson(),
+          if (input.imageUrl != null && input.imageUrl!.trim().isNotEmpty)
+            'image_url': input.imageUrl!.trim(),
           if (input.foodSafety != null)
             'food_safety': input.foodSafety!.toJson(),
         },
@@ -121,6 +124,55 @@ class RemoteListingRepository implements ListingRepository {
       ApiEndpoints.allocateListingVolunteer(listingId),
       data: <String, dynamic>{'portions': portions},
     );
+  }
+
+  @override
+  Future<Either<ListingFailure, SurplusListing>> updateListing({
+    required String listingId,
+    required UpdateListingInput input,
+  }) async {
+    try {
+      final response = await _dio.patch<dynamic>(
+        ApiEndpoints.listingById(listingId),
+        data: <String, dynamic>{
+          'title': input.title.trim(),
+          'description': input.description.trim(),
+          'channel': input.channel.name,
+          if (input.discountFormat != null)
+            'discount_format': input.discountFormat!.name,
+          'original_price': input.originalPrice,
+          'discounted_price': input.discountedPrice,
+          'remaining_quantity': input.remainingQuantity,
+          'pickup_start': input.pickupStart.toUtc().toIso8601String(),
+          'pickup_end': input.pickupEnd.toUtc().toIso8601String(),
+          if (input.imageUrl != null && input.imageUrl!.trim().isNotEmpty)
+            'image_url': input.imageUrl!.trim(),
+          if (input.foodSafety != null)
+            'food_safety': input.foodSafety!.toJson(),
+        },
+      );
+      return right(
+        SurplusListing.fromJson(ApiResponseParser.unwrapMap(response.data)),
+      );
+    } on DioException catch (e) {
+      return left(_mapError(e));
+    } on Object catch (e) {
+      return left(ListingValidationFailure(e.toString()));
+    }
+  }
+
+  @override
+  Future<Either<ListingFailure, Unit>> deleteListing({
+    required String listingId,
+  }) async {
+    try {
+      await _dio.delete<dynamic>(ApiEndpoints.listingById(listingId));
+      return right(unit);
+    } on DioException catch (e) {
+      return left(_mapError(e));
+    } on Object catch (e) {
+      return left(ListingValidationFailure(e.toString()));
+    }
   }
 
   Future<Either<ListingFailure, SurplusListing>> _postSingle(

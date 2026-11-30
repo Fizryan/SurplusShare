@@ -20,6 +20,8 @@ import 'package:surplus_share/features/kyc/presentation/widgets/submit_kyc_sheet
 import 'package:surplus_share/features/location/presentation/provider/pinned_location_provider.dart';
 import 'package:surplus_share/features/location/presentation/widgets/pinned_location_picker_sheet.dart';
 
+enum _CsrPeriodPreset { last7Days, last30Days, thisMonth }
+
 class ImpactProfileScreen extends ConsumerStatefulWidget {
   const new({super.key});
 
@@ -30,6 +32,7 @@ class ImpactProfileScreen extends ConsumerStatefulWidget {
 
 class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
   final _scrollController = ScrollController();
+  _CsrPeriodPreset _csrPeriod = _CsrPeriodPreset.last30Days;
 
   @override
   void dispose() {
@@ -66,7 +69,7 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
         ],
       ),
     );
-    if (confirmed == true) {
+    if (confirmed == true && mounted) {
       await ref.read(authNotifierProvider.notifier).logout();
     }
   }
@@ -79,14 +82,31 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
     final ok = await ref
         .read(kycNotifierProvider.notifier)
         .approveKyc(applicationId: app.id, dailyQuota: recommendedQuota);
+    if (!mounted) return;
     final snack = ref.read(snackbarServiceProvider);
     if (ok) {
       snack.showSuccess(
-        'KYC ${app.organizationName} disetujui ($recommendedQuota porsi/hari).',
+        'Verifikasi ${app.organizationName} disetujui '
+        '($recommendedQuota porsi/hari).',
       );
     } else {
       final err = ref.read(kycNotifierProvider).failure;
-      snack.showError(err?.message ?? 'Gagal menyetujui KYC.');
+      snack.showError(err?.message ?? 'Gagal menyetujui verifikasi.');
+    }
+  }
+
+  Future<void> _exportVolunteerCert(WidgetRef ref, String volunteerName) async {
+    final notifier = ref.read(volunteerCertificateNotifierProvider.notifier);
+    final bytes = await notifier.exportMyCertificate(
+      volunteerName: volunteerName,
+    );
+    if (!mounted) return;
+    final snack = ref.read(snackbarServiceProvider);
+    final cert = ref.read(volunteerCertificateNotifierProvider);
+    if (bytes != null) {
+      snack.showSuccess('Sertifikat relawan PDF siap dibuka.');
+    } else {
+      snack.showError(cert.errorMessage ?? 'Gagal membuat sertifikat.');
     }
   }
 
@@ -101,7 +121,7 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
       reason = await showDialog<String>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Tolak Pengajuan KYC'),
+          title: const Text('Tolak Pengajuan Verifikasi'),
           content: TextField(
             controller: controller,
             decoration: const InputDecoration(
@@ -133,11 +153,11 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
     if (!mounted) return;
     final snack = ref.read(snackbarServiceProvider);
     if (ok) {
-      snack.showInfo('Pengajuan KYC ditolak.');
+      snack.showInfo('Pengajuan verifikasi ditolak.');
     } else {
       snack.showError(
         ref.read(kycNotifierProvider).failure?.message ??
-            'Gagal menolak pengajuan KYC.',
+            'Gagal menolak pengajuan verifikasi.',
       );
     }
   }
@@ -154,6 +174,9 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
 
     final claims = ref.watch(currentClaimsProvider);
     final isPartner = claims?.role == AppRole.donorPartner;
+    final isVolunteer = claims?.role == AppRole.volunteer;
+    final leaderboard = ref.watch(volunteerLeaderboardProvider);
+    final certState = ref.watch(volunteerCertificateNotifierProvider);
     final canPinFixedLocation =
         claims?.role == AppRole.donorPartner ||
         claims?.role == AppRole.verifiedRecipient;
@@ -203,10 +226,7 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
                         backgroundColor: colorScheme.primaryContainer,
                         foregroundColor: colorScheme.onPrimaryContainer,
                         child: Text(
-                          (claims.displayName ?? claims.email ?? 'U')
-                              .characters
-                              .first
-                              .toUpperCase(),
+                          _avatarInitial(claims.displayName, claims.email),
                           style: textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
@@ -425,6 +445,23 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
                             color: colorScheme.onSurfaceVariant,
                           ),
                         ),
+                        const SizedBox(height: AppSpacing.sm),
+                        Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          children: [
+                            for (final preset in _CsrPeriodPreset.values)
+                              ChoiceChip(
+                                key: Key('impact_csr_period_${preset.name}'),
+                                label: Text(_csrPeriodLabel(preset)),
+                                selected: _csrPeriod == preset,
+                                onSelected: csrState.isGenerating
+                                    ? null
+                                    : (_) =>
+                                          setState(() => _csrPeriod = preset),
+                              ),
+                          ],
+                        ),
                         if (csrState.lastReportData != null &&
                             csrState.lastPdfBytes != null) ...[
                           const SizedBox(height: AppSpacing.sm),
@@ -438,61 +475,297 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
                           ),
                         ],
                         const SizedBox(height: AppSpacing.md),
-                        FilledButton.icon(
-                          key: const Key('impact_export_csr_button'),
-                          onPressed: csrState.isGenerating
-                              ? null
-                              : () async {
-                                  final now = ref.read(clockProvider)().toUtc();
-                                  final bytes = await ref
-                                      .read(csrReportNotifierProvider.notifier)
-                                      .exportPartnerCsrPdf(
-                                        organizationName:
-                                            claims?.displayName ??
-                                            'Mitra Surplus Share',
-                                        periodStart: now.subtract(
-                                          const Duration(days: 30),
-                                        ),
-                                        periodEnd: now,
+                        Wrap(
+                          spacing: AppSpacing.sm,
+                          runSpacing: AppSpacing.sm,
+                          children: [
+                            FilledButton.icon(
+                              key: const Key('impact_export_csr_button'),
+                              onPressed: csrState.isGenerating
+                                  ? null
+                                  : () async {
+                                      final now = ref
+                                          .read(clockProvider)()
+                                          .toUtc();
+                                      final periodStart = _resolveCsrStart(
+                                        now,
+                                        _csrPeriod,
                                       );
-                                  final snack = ref.read(
-                                    snackbarServiceProvider,
-                                  );
-                                  if (bytes != null) {
-                                    final kb = (bytes.length / 1024)
-                                        .toStringAsFixed(1);
-                                    snack.showSuccess(
-                                      'Laporan CSR PDF siap ($kb KB).',
-                                    );
-                                  } else {
-                                    snack.showError(
-                                      ref
-                                              .read(csrReportNotifierProvider)
-                                              .failure
-                                              ?.message ??
-                                          'Gagal membuat PDF.',
-                                    );
+                                      final bytes = await ref
+                                          .read(
+                                            csrReportNotifierProvider.notifier,
+                                          )
+                                          .exportPartnerCsrPdf(
+                                            organizationName:
+                                                claims?.displayName ??
+                                                'Mitra Surplus Share',
+                                            periodStart: periodStart,
+                                            periodEnd: now,
+                                          );
+                                      if (!mounted) return;
+                                      final snack = ref.read(
+                                        snackbarServiceProvider,
+                                      );
+                                      if (bytes != null) {
+                                        final kb = (bytes.length / 1024)
+                                            .toStringAsFixed(1);
+                                        snack.showSuccess(
+                                          'Laporan CSR PDF ($kb KB) siap '
+                                          'dibuka.',
+                                        );
+                                      } else {
+                                        snack.showError(
+                                          ref
+                                                  .read(
+                                                    csrReportNotifierProvider,
+                                                  )
+                                                  .failure
+                                                  ?.message ??
+                                              'Gagal membuat PDF.',
+                                        );
+                                      }
+                                    },
+                              icon: csrState.isGenerating
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.picture_as_pdf_outlined,
+                                      size: 18,
+                                    ),
+                              label: const Text('Buat & Buka CSR (PDF)'),
+                            ),
+                            if (csrState.lastSavedPath != null) ...[
+                              OutlinedButton.icon(
+                                key: const Key('impact_open_csr_button'),
+                                onPressed: () async {
+                                  final opened = await ref
+                                      .read(csrReportNotifierProvider.notifier)
+                                      .openLastCsrPdf();
+                                  if (!mounted) return;
+                                  if (!opened) {
+                                    ref
+                                        .read(snackbarServiceProvider)
+                                        .showError(
+                                          'Tidak ada aplikasi pembuka PDF di '
+                                          'perangkat ini.',
+                                        );
                                   }
                                 },
-                          icon: csrState.isGenerating
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.picture_as_pdf_outlined,
+                                icon: const Icon(
+                                  Icons.open_in_new_rounded,
                                   size: 18,
                                 ),
-                          label: const Text('Buat Laporan CSR (PDF)'),
+                                label: const Text('Buka PDF'),
+                              ),
+                              OutlinedButton.icon(
+                                key: const Key('impact_share_csr_button'),
+                                onPressed: () async {
+                                  final shared = await ref
+                                      .read(csrReportNotifierProvider.notifier)
+                                      .shareLastCsrPdf();
+                                  if (!mounted) return;
+                                  if (!shared) {
+                                    ref
+                                        .read(snackbarServiceProvider)
+                                        .showError(
+                                          'Gagal membagikan file PDF.',
+                                        );
+                                  }
+                                },
+                                icon: const Icon(
+                                  Icons.share_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('Bagikan PDF'),
+                              ),
+                            ],
+                          ],
                         ),
                       ],
                     ),
                   ),
                 ),
               ),
+
+              if (isVolunteer ||
+                  claims?.role == AppRole.admin ||
+                  leaderboard.isNotEmpty) ...[
+                AppSurfaceCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        spacing: AppSpacing.sm,
+                        runSpacing: AppSpacing.xs,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            'Leaderboard & Apresiasi Relawan',
+                            style: textTheme.titleSmall?.copyWith(
+                              color: colorScheme.onSurface,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const AppStatusChip(
+                            label: 'Top Relawan',
+                            icon: Icons.emoji_events_outlined,
+                            tone: AppChipTone.primary,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      if (leaderboard.isEmpty)
+                        Text(
+                          'Belum ada pengantaran selesai bulan ini. Ambil '
+                          'tugas distribusi untuk naik ke papan peringkat!',
+                          style: textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        )
+                      else
+                        for (
+                          var i = 0;
+                          i < leaderboard.length && i < 5;
+                          i++
+                        ) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              bottom: AppSpacing.xs,
+                            ),
+                            child: Row(
+                              children: [
+                                CircleAvatar(
+                                  radius: 14,
+                                  backgroundColor: i == 0
+                                      ? colorScheme.primaryContainer
+                                      : colorScheme.surfaceContainerHighest,
+                                  child: Text(
+                                    '${i + 1}',
+                                    style: textTheme.labelMedium?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: i == 0
+                                          ? colorScheme.onPrimaryContainer
+                                          : colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: AppSpacing.sm),
+                                Expanded(
+                                  child: Text(
+                                    leaderboard[i].volunteerName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: textTheme.bodyMedium?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  '${leaderboard[i].totalPortions} porsi • '
+                                  '${leaderboard[i].co2AvoidedKg} kg CO2e',
+                                  style: textTheme.labelSmall?.copyWith(
+                                    color: colorScheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      if (isVolunteer || claims?.role == AppRole.admin) ...[
+                        const SizedBox(height: AppSpacing.md),
+                        Wrap(
+                          spacing: AppSpacing.sm,
+                          runSpacing: AppSpacing.sm,
+                          children: [
+                            FilledButton.tonalIcon(
+                              key: const Key(
+                                'impact_export_volunteer_cert_button',
+                              ),
+                              onPressed: certState.isGenerating
+                                  ? null
+                                  : () => _exportVolunteerCert(
+                                      ref,
+                                      claims?.displayName ??
+                                          'Relawan Surplus Share',
+                                    ),
+                              icon: certState.isGenerating
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.workspace_premium_outlined,
+                                      size: 18,
+                                    ),
+                              label: const Text('Sertifikat Bulanan (PDF)'),
+                            ),
+                            if (certState.lastSavedPath != null) ...[
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  final ok = await ref
+                                      .read(
+                                        volunteerCertificateNotifierProvider
+                                            .notifier,
+                                      )
+                                      .openLastCertificate();
+                                  if (!mounted) return;
+                                  if (!ok) {
+                                    ref
+                                        .read(snackbarServiceProvider)
+                                        .showError(
+                                          'Tidak ada aplikasi pembuka PDF di '
+                                          'perangkat ini.',
+                                        );
+                                  }
+                                },
+                                icon: const Icon(
+                                  Icons.open_in_new_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Buka PDF'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  final ok = await ref
+                                      .read(
+                                        volunteerCertificateNotifierProvider
+                                            .notifier,
+                                      )
+                                      .shareLastCertificate();
+                                  if (!mounted) return;
+                                  if (!ok) {
+                                    ref
+                                        .read(snackbarServiceProvider)
+                                        .showError(
+                                          'Gagal membagikan sertifikat.',
+                                        );
+                                  }
+                                },
+                                icon: const Icon(
+                                  Icons.share_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('Bagikan PDF'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+              ],
 
               AppSurfaceCard(
                 child: Column(
@@ -505,7 +778,7 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
-                          'Verifikasi Penerima Donasi (KYC)',
+                          'Verifikasi Akun & Lembaga',
                           style: textTheme.titleSmall?.copyWith(
                             color: colorScheme.onSurface,
                             fontWeight: FontWeight.w600,
@@ -559,9 +832,7 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
                           Icons.verified_user_outlined,
                           size: 18,
                         ),
-                        label: const Text(
-                          'Ajukan Verifikasi Panti / Komunitas',
-                        ),
+                        label: const Text('Ajukan Verifikasi Lembaga'),
                       ),
                     ],
                   ],
@@ -580,7 +851,7 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                'Antrean Review KYC (Admin)',
+                                'Antrean Verifikasi Lembaga (Admin)',
                                 style: textTheme.titleSmall?.copyWith(
                                   color: colorScheme.onSurface,
                                   fontWeight: FontWeight.w600,
@@ -599,7 +870,8 @@ class _ImpactProfileScreenState extends ConsumerState<ImpactProfileScreen> {
                         ),
                         if (kycState.pendingApplications.isEmpty)
                           Text(
-                            'Tidak ada pengajuan KYC yang menunggu review.',
+                            'Tidak ada pengajuan verifikasi yang menunggu '
+                            'tinjauan.',
                             style: textTheme.bodySmall?.copyWith(
                               color: colorScheme.onSurfaceVariant,
                             ),
@@ -759,4 +1031,33 @@ String _formatReportBadge(String reportId, int byteLength) {
 
 String _formatCoordinates(double lat, double lng) {
   return 'Koordinat: ${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}';
+}
+
+String _avatarInitial(String? displayName, String? email) {
+  final rawName = (displayName?.trim().isNotEmpty ?? false)
+      ? displayName!.trim()
+      : (email?.trim().isNotEmpty ?? false)
+      ? email!.trim()
+      : 'U';
+  return rawName.characters.first.toUpperCase();
+}
+
+String _csrPeriodLabel(_CsrPeriodPreset preset) => switch (preset) {
+  _CsrPeriodPreset.last7Days => '7 Hari',
+  _CsrPeriodPreset.last30Days => '30 Hari',
+  _CsrPeriodPreset.thisMonth => 'Bulan Ini',
+};
+
+DateTime _resolveCsrStart(DateTime nowUtc, _CsrPeriodPreset preset) {
+  return switch (preset) {
+    _CsrPeriodPreset.last7Days => nowUtc.subtract(const Duration(days: 7)),
+    _CsrPeriodPreset.last30Days => nowUtc.subtract(const Duration(days: 30)),
+    _CsrPeriodPreset.thisMonth => () {
+      final wib = AppFormatters.toWib(nowUtc);
+      return DateTime.utc(
+        wib.year,
+        wib.month,
+      ).subtract(AppFormatters.wibOffset);
+    }(),
+  };
 }

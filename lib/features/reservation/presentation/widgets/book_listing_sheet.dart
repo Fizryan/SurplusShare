@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
@@ -83,6 +85,13 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
     );
     final effectiveQty = maxQty == 0 ? 0 : _quantity.clamp(1, maxQty);
     final totalPrice = effectiveQty * widget.listing.discountedPrice;
+    final totalSavings = isDonation
+        ? 0
+        : math.max(
+            0,
+            (widget.listing.originalPrice - widget.listing.discountedPrice) *
+                effectiveQty,
+          );
 
     final quickOptions = <int>{
       if (maxQty >= 1) 1,
@@ -106,6 +115,17 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
                 label: 'Sisa stok: ${widget.listing.remainingQuantity} porsi',
                 icon: Icons.inventory_2_outlined,
               ),
+              AppStatusChip(
+                label: widget.listing.pickupWindow.formatWindowRange(),
+                icon: Icons.schedule_rounded,
+              ),
+              if (widget.listing.foodSafety case final safety?)
+                AppStatusChip(
+                  label:
+                      'Aman s/d '
+                      '${AppFormatters.formatWibTime(safety.safeUntil)}',
+                  icon: Icons.health_and_safety_outlined,
+                ),
               if (isDonation && dailyQuota != null)
                 AppStatusChip(
                   label:
@@ -118,6 +138,30 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
                 ),
             ],
           ),
+          if (widget.listing.address != null &&
+              widget.listing.address!.trim().isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Row(
+              children: [
+                Icon(
+                  Icons.location_on_outlined,
+                  size: 14,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    widget.listing.address!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: AppSpacing.md),
           if (maxQty == 0)
             Text(
@@ -144,7 +188,10 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
                       key: const Key('book_qty_decrement'),
                       onPressed: isBusy || effectiveQty <= 1
                           ? null
-                          : () => setState(() => _quantity = effectiveQty - 1),
+                          : () {
+                              unawaited(HapticFeedback.selectionClick());
+                              setState(() => _quantity = effectiveQty - 1);
+                            },
                       icon: const Icon(Icons.remove_rounded),
                     ),
                     Padding(
@@ -164,7 +211,10 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
                       key: const Key('book_qty_increment'),
                       onPressed: isBusy || effectiveQty >= maxQty
                           ? null
-                          : () => setState(() => _quantity = effectiveQty + 1),
+                          : () {
+                              unawaited(HapticFeedback.selectionClick());
+                              setState(() => _quantity = effectiveQty + 1);
+                            },
                       icon: const Icon(Icons.add_rounded),
                     ),
                   ],
@@ -188,7 +238,10 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
                       selected: effectiveQty == option,
                       onSelected: isBusy
                           ? null
-                          : (_) => setState(() => _quantity = option),
+                          : (_) {
+                              unawaited(HapticFeedback.selectionClick());
+                              setState(() => _quantity = option);
+                            },
                     ),
                 ],
               ),
@@ -240,6 +293,27 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
                   ),
                 ],
               ),
+              if (totalSavings > 0) ...[
+                const SizedBox(height: 2),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Total Hemat',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    Text(
+                      AppFormatters.formatRupiah(totalSavings),
+                      style: textTheme.labelLarge?.copyWith(
+                        color: colorScheme.tertiary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
             const SizedBox(height: AppSpacing.lg),
             AuthSubmitButton(

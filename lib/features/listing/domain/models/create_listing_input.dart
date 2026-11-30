@@ -22,6 +22,7 @@ class CreateListingInput {
     this.discountFormat,
     this.location,
     this.address,
+    this.imageUrl,
     this.foodSafety,
   });
 
@@ -42,6 +43,7 @@ class CreateListingInput {
   final DateTime pickupEnd;
   final GeoPoint? location;
   final String? address;
+  final String? imageUrl;
   final FoodSafetyDeclaration? foodSafety;
 
   PickupWindow get pickupWindow =>

@@ -6,6 +6,8 @@ import 'package:surplus_share/core/auth/provider/auth_provider.dart';
 import 'package:surplus_share/core/auth/storage/token_storage.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
 import 'package:surplus_share/features/kyc/presentation/provider/kyc_provider.dart';
+import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
+import 'package:surplus_share/features/listing/domain/models/update_listing_input.dart';
 import 'package:surplus_share/features/listing/presentation/provider/listing_provider.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation_failure.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation_status.dart';
@@ -323,6 +325,95 @@ void main() {
           container.read(reservationNotifierProvider).failure,
           isA<PinLockedFailure>(),
         );
+      },
+    );
+
+    test(
+      'editing or deleting a listing preserves existing reservation snapshot '
+      'and PIN handover validity',
+      () async {
+        final now = DateTime.utc(2026, 11, 27, 18);
+        final container = _createContainer(() => now);
+        addTearDown(container.dispose);
+
+        // 1. Consumer books & confirms payment on lst-flash-1.
+        await container
+            .read(authNotifierProvider.notifier)
+            .signInWithGoogle(debugAccountId: DummyAuthAccounts.consumer.id);
+        await container.read(listingNotifierProvider.notifier).loadListings();
+
+        final originalListing = container
+            .read(listingNotifierProvider)
+            .items
+            .firstWhere((e) => e.id == 'lst-flash-1');
+        final booked = await container
+            .read(reservationNotifierProvider.notifier)
+            .bookDiscount(
+              listing: originalListing,
+              quantity: 1,
+              paymentMethod: PaymentMethod.qris,
+            );
+        expect(booked, isNotNull);
+        expect(booked!.orderCode, startsWith('SS-'));
+
+        await container
+            .read(reservationNotifierProvider.notifier)
+            .confirmPayment(booked.id);
+        final confirmed = container
+            .read(reservationNotifierProvider)
+            .items
+            .firstWhere((r) => r.id == booked.id);
+        final originalTitle = confirmed.listingTitle;
+        final originalAmount = confirmed.totalAmount;
+
+        // 2. Partner edits & then deletes the listing.
+        await container
+            .read(authNotifierProvider.notifier)
+            .signInWithGoogle(
+              debugAccountId: DummyAuthAccounts.donorPartner.id,
+            );
+        await container.read(listingNotifierProvider.notifier).loadListings();
+        final edited = await container
+            .read(listingNotifierProvider.notifier)
+            .updateListing(
+              listingId: 'lst-flash-1',
+              input: UpdateListingInput(
+                title: 'Nama Baru Berubah',
+                description: 'Deskripsi baru',
+                channel: ListingChannel.discount,
+                discountFormat: DiscountFormat.flashSale,
+                originalPrice: 80000,
+                discountedPrice: 40000,
+                remainingQuantity: 3,
+                pickupStart: now.add(const Duration(hours: 1)),
+                pickupEnd: now.add(const Duration(hours: 4)),
+              ),
+            );
+        expect(edited, isTrue);
+
+        final deleted = await container
+            .read(listingNotifierProvider.notifier)
+            .deleteListing('lst-flash-1');
+        expect(deleted, isTrue);
+
+        // 3. Existing reservation keeps old snapshot & completes via PIN!
+        await container
+            .read(reservationNotifierProvider.notifier)
+            .loadPartnerReservations();
+        final partnerView = container
+            .read(reservationNotifierProvider)
+            .items
+            .firstWhere((r) => r.id == booked.id);
+        expect(partnerView.listingTitle, equals(originalTitle));
+        expect(partnerView.totalAmount, equals(originalAmount));
+
+        final handedOver = await container
+            .read(reservationNotifierProvider.notifier)
+            .validatePickupPin(
+              reservationId: booked.id,
+              pin: confirmed.pickupPin!,
+            );
+        expect(handedOver, isTrue);
       },
     );
   });

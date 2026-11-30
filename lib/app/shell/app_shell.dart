@@ -4,14 +4,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
+import 'package:surplus_share/core/di/global_provider.dart';
 import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/core/permission/permission.dart';
 import 'package:surplus_share/core/permission/permission_provider.dart';
+import 'package:surplus_share/core/shared/widgets/app_brand_logo.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
+import 'package:surplus_share/core/time/clock_provider.dart';
 import 'package:surplus_share/features/distribution/domain/models/distribution_task.dart';
 import 'package:surplus_share/features/distribution/presentation/provider/distribution_provider.dart';
 import 'package:surplus_share/features/kyc/presentation/provider/kyc_provider.dart';
 import 'package:surplus_share/features/listing/presentation/provider/listing_provider.dart';
+import 'package:surplus_share/features/location/domain/policy/pickup_reminder_policy.dart';
 import 'package:surplus_share/features/location/presentation/provider/pinned_location_provider.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation_status.dart';
 import 'package:surplus_share/features/reservation/presentation/provider/reservation_provider.dart';
@@ -40,6 +44,9 @@ class AppShell extends ConsumerStatefulWidget {
 }
 
 class _AppShellState extends ConsumerState<AppShell> {
+  final Set<String> _remindedReservationIds = {};
+  Timer? _reminderTimer;
+
   @override
   void initState() {
     super.initState();
@@ -76,8 +83,41 @@ class _AppShellState extends ConsumerState<AppShell> {
           else
             ref.read(reservationNotifierProvider.notifier).loadMyReservations(),
         ]);
+        if (!mounted) return;
+        _checkPickupReminders();
+        _reminderTimer = Timer.periodic(
+          const Duration(minutes: 1),
+          (_) => _checkPickupReminders(),
+        );
       }),
     );
+  }
+
+  @override
+  void dispose() {
+    _reminderTimer?.cancel();
+    super.dispose();
+  }
+
+  void _checkPickupReminders() {
+    if (!mounted) return;
+    final userId = ref.read(currentUserIdProvider);
+    final reservations = ref.read(reservationNotifierProvider).items;
+    final now = ref.read(clockProvider)();
+    final due = PickupReminderPolicy.findDueReminders(
+      reservations: reservations,
+      currentUserId: userId,
+      now: now,
+      alreadyRemindedIds: _remindedReservationIds,
+    );
+    if (due.isEmpty) return;
+    for (final event in due) {
+      _remindedReservationIds.add(event.reservationId);
+    }
+    final extra = due.length > 1 ? ' (+${due.length - 1} lainnya)' : '';
+    ref
+        .read(snackbarServiceProvider)
+        .showInfo('${due.first.title}$extra: ${due.first.body}');
   }
 
   void _onSelect(int index) {
@@ -90,10 +130,15 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String?>(currentUserIdProvider, (_, _) {
+      _remindedReservationIds.clear();
+    });
+
     final colorScheme = Theme.of(context).colorScheme;
     final currentIndex = widget.navigationShell.currentIndex;
     final role = ref.watch(currentClaimsProvider.select((c) => c?.role));
     final isVolunteer = role == AppRole.volunteer;
+    final now = ref.read(clockProvider)();
 
     final activityBadgeCount = isVolunteer
         ? ref.watch(
@@ -105,13 +150,11 @@ class _AppShellState extends ConsumerState<AppShell> {
           )
         : ref.watch(
             reservationNotifierProvider.select(
-              (s) => s.items
-                  .where(
-                    (r) =>
-                        r.status == ReservationStatus.pendingPayment ||
-                        r.status == ReservationStatus.confirmed,
-                  )
-                  .length,
+              (s) => s.items.where((r) {
+                final effective = r.effectiveStatus(now: now);
+                return effective == ReservationStatus.pendingPayment ||
+                    effective == ReservationStatus.confirmed;
+              }).length,
             ),
           );
 
@@ -147,6 +190,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                   onDestinationSelected: _onSelect,
                   labelType: NavigationRailLabelType.all,
                   backgroundColor: colorScheme.surfaceContainerLow,
+                  leading: const Padding(
+                    padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                    child: AppBrandLogo(size: 36),
+                  ),
                   destinations: [
                     const NavigationRailDestination(
                       icon: Icon(Icons.storefront_outlined),

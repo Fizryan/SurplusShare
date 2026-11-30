@@ -32,6 +32,18 @@ abstract interface class DistributionRepository {
     required String pin,
   });
 
+  Future<Either<DistributionFailure, DistributionTask>> claimSelfPickup({
+    required String taskId,
+    required String recipientId,
+    required String recipientName,
+  });
+
+  Future<Either<DistributionFailure, DistributionTask>> completeSelfPickup({
+    required String taskId,
+    required String recipientId,
+    required String pin,
+  });
+
   Future<Either<DistributionFailure, DistributionTask>> cancelTask({
     required String taskId,
   });
@@ -202,6 +214,98 @@ class InMemoryDistributionRepository implements DistributionRepository {
       status: DistributionStatus.delivered,
       failedPinAttempts: 0,
       deliveredAt: _clock().toUtc(),
+    );
+    _items[index] = updated;
+    return right(updated);
+  }
+
+  @override
+  Future<Either<DistributionFailure, DistributionTask>> claimSelfPickup({
+    required String taskId,
+    required String recipientId,
+    required String recipientName,
+  }) async {
+    final index = _items.indexWhere((t) => t.id == taskId);
+    if (index == -1) return left(const DistributionNotFoundFailure());
+
+    final current = _items[index];
+    if (current.status != DistributionStatus.open) {
+      return left(
+        const InvalidDistributionTransitionFailure(
+          'Hanya tugas berstatus terbuka yang dapat diambil langsung oleh '
+          'penerima.',
+        ),
+      );
+    }
+    if (current.recipientId != recipientId) {
+      return left(
+        const DistributionPermissionDeniedFailure(
+          'Hanya panti/penerima tujuan yang dapat mengambil langsung tugas '
+          'ini.',
+        ),
+      );
+    }
+
+    final activePins = <String>{
+      for (final item in _items) ...[
+        if (item.pickupPin != null) item.pickupPin!,
+        if (item.deliveryPin != null) item.deliveryPin!,
+      ],
+    };
+    final pickupPin = ReservationPolicy.generateUniquePin(activePins);
+
+    final updated = current.copyWith(
+      status: DistributionStatus.accepted,
+      isSelfPickup: true,
+      volunteerId: recipientId,
+      volunteerName: '$recipientName (Ambil Sendiri)',
+      pickupPin: pickupPin,
+      failedPinAttempts: 0,
+      acceptedAt: _clock().toUtc(),
+    );
+    _items[index] = updated;
+    return right(updated);
+  }
+
+  @override
+  Future<Either<DistributionFailure, DistributionTask>> completeSelfPickup({
+    required String taskId,
+    required String recipientId,
+    required String pin,
+  }) async {
+    final index = _items.indexWhere((t) => t.id == taskId);
+    if (index == -1) return left(const DistributionNotFoundFailure());
+
+    final current = _items[index];
+    if (!current.isSelfPickup ||
+        current.status != DistributionStatus.accepted) {
+      return left(
+        const InvalidDistributionTransitionFailure(
+          'Tugas ambil sendiri belum aktif untuk dikonfirmasi.',
+        ),
+      );
+    }
+    if (current.recipientId != recipientId) {
+      return left(
+        const DistributionPermissionDeniedFailure(
+          'Hanya penerima tujuan yang dapat mengonfirmasi pengambilan ini.',
+        ),
+      );
+    }
+    final pinFailure = _verifyPin(
+      index: index,
+      current: current,
+      expectedPin: current.pickupPin,
+      providedPin: pin,
+    );
+    if (pinFailure != null) return left(pinFailure);
+
+    final now = _clock().toUtc();
+    final updated = current.copyWith(
+      status: DistributionStatus.delivered,
+      failedPinAttempts: 0,
+      pickedUpAt: now,
+      deliveredAt: now,
     );
     _items[index] = updated;
     return right(updated);

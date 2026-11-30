@@ -23,4 +23,6 @@ abstract final class CacheKeys {
       'cache_daily_quota_snapshot_$userId';
   static String pinnedLocationFor(String userId) =>
       'cache_pinned_location_$userId';
+  static String listingTemplatesFor(String userId) =>
+      'cache_listing_templates_$userId';
 }

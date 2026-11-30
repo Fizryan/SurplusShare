@@ -25,6 +25,7 @@ class SurplusListing {
     this.convertedToDonationAt,
     this.location,
     this.address,
+    this.imageUrl,
     this.foodSafety,
   });
 
@@ -73,6 +74,7 @@ class SurplusListing {
           ? GeoPoint.fromJson(Map<String, dynamic>.from(rawLocation))
           : null,
       address: json['address'] as String?,
+      imageUrl: json['image_url'] as String? ?? json['imageUrl'] as String?,
       foodSafety: rawSafety is Map
           ? FoodSafetyDeclaration.fromJson(Map<String, dynamic>.from(rawSafety))
           : null,
@@ -97,6 +99,7 @@ class SurplusListing {
   final DateTime? convertedToDonationAt;
   final GeoPoint? location;
   final String? address;
+  final String? imageUrl;
   final FoodSafetyDeclaration? foodSafety;
 
   DateTime get pickupStart => pickupWindow.start;
@@ -146,29 +149,35 @@ class SurplusListing {
   }
 
   SurplusListing copyWith({
+    String? title,
+    String? description,
     ListingChannel? channel,
     DiscountFormat? discountFormat,
     bool clearDiscountFormat = false,
+    int? originalPrice,
     int? discountedPrice,
+    int? totalQuantity,
     int? remainingQuantity,
     int? volunteerAllocatedPortions,
     PickupWindow? pickupWindow,
     ListingStatus? status,
     DateTime? convertedToDonationAt,
+    String? imageUrl,
+    FoodSafetyDeclaration? foodSafety,
   }) {
     return SurplusListing(
       id: id,
       partnerId: partnerId,
       partnerName: partnerName,
-      title: title,
-      description: description,
+      title: title ?? this.title,
+      description: description ?? this.description,
       channel: channel ?? this.channel,
       discountFormat: clearDiscountFormat
           ? null
           : (discountFormat ?? this.discountFormat),
-      originalPrice: originalPrice,
+      originalPrice: originalPrice ?? this.originalPrice,
       discountedPrice: discountedPrice ?? this.discountedPrice,
-      totalQuantity: totalQuantity,
+      totalQuantity: totalQuantity ?? this.totalQuantity,
       remainingQuantity: remainingQuantity ?? this.remainingQuantity,
       volunteerAllocatedPortions:
           volunteerAllocatedPortions ?? this.volunteerAllocatedPortions,
@@ -179,7 +188,8 @@ class SurplusListing {
           convertedToDonationAt ?? this.convertedToDonationAt,
       location: location,
       address: address,
-      foodSafety: foodSafety,
+      imageUrl: imageUrl ?? this.imageUrl,
+      foodSafety: foodSafety ?? this.foodSafety,
     );
   }
 
@@ -204,6 +214,7 @@ class SurplusListing {
         .toIso8601String(),
     'location': location?.toJson(),
     'address': address,
+    'image_url': imageUrl,
     'food_safety': foodSafety?.toJson(),
   };
 
@@ -229,11 +240,12 @@ class SurplusListing {
         other.convertedToDonationAt == convertedToDonationAt &&
         other.location == location &&
         other.address == address &&
+        other.imageUrl == imageUrl &&
         other.foodSafety == foodSafety;
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     partnerId,
     partnerName,
@@ -252,6 +264,7 @@ class SurplusListing {
     convertedToDonationAt,
     location,
     address,
+    imageUrl,
     foodSafety,
-  );
+  ]);
 }

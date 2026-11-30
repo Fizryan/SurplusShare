@@ -3,15 +3,32 @@ import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/features/kyc/domain/models/recipient_category.dart';
 import 'package:surplus_share/features/listing/domain/models/food_safety_declaration.dart';
 
-/// Single Source of Truth for Indonesian domain labels & currency formatting.
+/// Single Source of Truth for Indonesian domain labels, currency & WIB (UTC+7)
+/// time formatting.
 abstract final class AppFormatters {
+  static const Duration wibOffset = Duration(hours: 7);
+
   static final NumberFormat _rupiah = NumberFormat.currency(
     locale: 'id_ID',
     symbol: 'Rp ',
     decimalDigits: 0,
   );
+  static final DateFormat _wibDate = DateFormat('yyyy-MM-dd');
+  static final DateFormat _wibTime = DateFormat('HH:mm');
+  static final DateFormat _wibDateTime = DateFormat('yyyy-MM-dd HH:mm');
 
   static String formatRupiah(int amount) => _rupiah.format(amount);
+
+  /// Converts any [DateTime] to Jakarta Western Indonesian Time (UTC+7).
+  static DateTime toWib(DateTime dt) => dt.toUtc().add(wibOffset);
+
+  static String formatWibDate(DateTime dt) => _wibDate.format(toWib(dt));
+
+  static String formatWibTime(DateTime dt) =>
+      '${_wibTime.format(toWib(dt))} WIB';
+
+  static String formatWibDateTime(DateTime dt) =>
+      '${_wibDateTime.format(toWib(dt))} WIB';
 
   static String halalLabel(HalalStatus status) => switch (status) {
     HalalStatus.halalCertified => 'Halal MUI',

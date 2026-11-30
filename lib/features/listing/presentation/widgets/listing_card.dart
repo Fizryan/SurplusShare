@@ -3,12 +3,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/shared/widgets/app_status_chip.dart';
 import 'package:surplus_share/core/shared/widgets/app_surface_card.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
+import 'package:surplus_share/core/utils/external_map_launcher.dart';
 import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
 import 'package:surplus_share/features/listing/domain/models/food_safety_declaration.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
 import 'package:surplus_share/features/listing/domain/models/pickup_window.dart';
 import 'package:surplus_share/features/listing/domain/models/surplus_listing.dart';
 import 'package:surplus_share/features/listing/presentation/provider/listing_provider.dart';
+import 'package:surplus_share/features/listing/presentation/widgets/listing_photo_view.dart';
+import 'package:surplus_share/features/location/domain/models/geo_point.dart';
 import 'package:surplus_share/features/reservation/presentation/provider/reservation_provider.dart';
 
 class ListingCard extends StatelessWidget {
@@ -21,6 +24,8 @@ class ListingCard extends StatelessWidget {
     this.canConvertToDonation = false,
     this.onConvertToDonation,
     this.onAllocateVolunteer,
+    this.onEdit,
+    this.onDelete,
     super.key,
   });
 
@@ -32,6 +37,125 @@ class ListingCard extends StatelessWidget {
   final bool canConvertToDonation;
   final VoidCallback? onConvertToDonation;
   final VoidCallback? onAllocateVolunteer;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
+
+  Future<void> _openStoreMap(BuildContext context, GeoPoint location) async {
+    final opened = await ExternalMapLauncher.openPin(location);
+    if (!opened && context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Tidak dapat membuka Google Maps.')),
+      );
+    }
+  }
+
+  Future<void> _showDetailDialog(BuildContext context) async {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
+    final isDonation = listing.channel == ListingChannel.donation;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (listing.imageUrl != null && listing.imageUrl!.isNotEmpty)
+                  InteractiveViewer(
+                    maxScale: 3,
+                    child: ListingPhotoView(
+                      imageUrl: listing.imageUrl!,
+                      height: 240,
+                      width: double.infinity,
+                      borderRadius: 0,
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        listing.title,
+                        style: textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        listing.partnerName,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(listing.description, style: textTheme.bodyMedium),
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(
+                        'Jendela ambil: '
+                        '${listing.pickupWindow.formatWindowRange()}',
+                        style: textTheme.labelMedium?.copyWith(
+                          color: colorScheme.primary,
+                        ),
+                      ),
+                      if (listing.address != null &&
+                          listing.address!.trim().isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          listing.address!,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: AppSpacing.md),
+                      Wrap(
+                        spacing: AppSpacing.sm,
+                        runSpacing: AppSpacing.xs,
+                        alignment: WrapAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: () => Navigator.of(dialogContext).pop(),
+                            child: const Text('Tutup'),
+                          ),
+                          if (listing.location != null)
+                            OutlinedButton.icon(
+                              onPressed: () => _openStoreMap(
+                                dialogContext,
+                                listing.location!,
+                              ),
+                              icon: const Icon(
+                                Icons.directions_outlined,
+                                size: 16,
+                              ),
+                              label: const Text('Google Maps'),
+                            ),
+                          if (onAction != null)
+                            FilledButton(
+                              onPressed: () {
+                                Navigator.of(dialogContext).pop();
+                                onAction!();
+                              },
+                              child: Text(isDonation ? 'Klaim' : 'Pesan'),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -45,6 +169,54 @@ class ListingCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (listing.imageUrl != null && listing.imageUrl!.isNotEmpty) ...[
+            GestureDetector(
+              onTap: () => _showDetailDialog(context),
+              child: Stack(
+                children: [
+                  ListingPhotoView(
+                    imageUrl: listing.imageUrl!,
+                    height: 148,
+                    width: double.infinity,
+                  ),
+                  Positioned(
+                    right: AppSpacing.sm,
+                    bottom: AppSpacing.sm,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        borderRadius: AppRadius.circular(AppRadius.sm),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.zoom_in_rounded,
+                            size: 14,
+                            color: Colors.white,
+                          ),
+                          SizedBox(width: 4),
+                          Text(
+                            'Detail',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+          ],
           Wrap(
             spacing: AppSpacing.sm,
             runSpacing: AppSpacing.xs,
@@ -120,6 +292,39 @@ class ListingCard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (listing.location != null)
+                IconButton(
+                  tooltip: 'Buka lokasi toko di Google Maps',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _openStoreMap(context, listing.location!),
+                  icon: Icon(
+                    Icons.directions_outlined,
+                    size: 20,
+                    color: colorScheme.primary,
+                  ),
+                ),
+              if (onEdit != null)
+                IconButton(
+                  tooltip: 'Edit stok',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onEdit,
+                  icon: Icon(
+                    Icons.edit_outlined,
+                    size: 20,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              if (onDelete != null)
+                IconButton(
+                  tooltip: 'Hapus stok',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onDelete,
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 20,
+                    color: colorScheme.error,
+                  ),
+                ),
               if (onToggleFavorite != null)
                 IconButton(
                   tooltip: isFavoritePartner
@@ -155,6 +360,12 @@ class ListingCard extends StatelessWidget {
                 ),
                 AppStatusChip(
                   label: AppFormatters.foodCategoryLabel(safety.category),
+                ),
+                AppStatusChip(
+                  label:
+                      'Aman s/d '
+                      '${AppFormatters.formatWibTime(safety.safeUntil)}',
+                  icon: Icons.health_and_safety_outlined,
                 ),
                 if (safety.allergens.isNotEmpty)
                   AppStatusChip(
