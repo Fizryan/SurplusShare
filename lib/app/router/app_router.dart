@@ -14,6 +14,8 @@ import 'package:surplus_share/features/listing/presentation/screens/feed_screen.
 import 'package:surplus_share/features/location/presentation/screens/explore_screen.dart';
 import 'package:surplus_share/features/reservation/presentation/screens/reservations_screen.dart';
 
+final rootNavigatorKey = GlobalKey<NavigatorState>();
+
 final appRouterProvider = Provider<GoRouter>((ref) {
   final refreshNotifier = _RouterRefreshNotifier();
 
@@ -25,6 +27,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     ..listen(currentPermissionProvider, (_, _) => refreshNotifier.refresh());
 
   final router = GoRouter(
+    navigatorKey: rootNavigatorKey,
     initialLocation: RouteEnum.login.path,
     refreshListenable: refreshNotifier,
     redirect: (context, state) {

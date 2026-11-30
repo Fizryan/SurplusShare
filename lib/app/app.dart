@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/app/router/app_router.dart';
@@ -8,6 +9,8 @@ import 'package:surplus_share/core/auth/provider/auth_provider.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
 import 'package:surplus_share/core/theme/green/green_theme.dart';
 import 'package:surplus_share/core/theme/text_theme.dart';
+import 'package:surplus_share/core/update/app_update_dialog.dart';
+import 'package:surplus_share/core/update/app_update_service.dart';
 
 class MainApp extends ConsumerStatefulWidget {
   const new({super.key});
@@ -17,6 +20,8 @@ class MainApp extends ConsumerStatefulWidget {
 }
 
 class _MainAppState extends ConsumerState<MainApp> {
+  static bool _checkedAppUpdateThisLaunch = false;
+
   ThemeData? _lightTheme;
   ThemeData? _darkTheme;
 
@@ -31,6 +36,24 @@ class _MainAppState extends ConsumerState<MainApp> {
         }
       }),
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_checkForAppUpdate());
+    });
+  }
+
+  Future<void> _checkForAppUpdate() async {
+    if (_checkedAppUpdateThisLaunch ||
+        kIsWeb ||
+        kDebugMode ||
+        defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    _checkedAppUpdateThisLaunch = true;
+    final release = await ref.read(appUpdateServiceProvider).checkForUpdate();
+    if (!mounted || release == null) return;
+    final navContext = rootNavigatorKey.currentContext;
+    if (navContext == null || !navContext.mounted) return;
+    await AppUpdateDialog.show(navContext, release);
   }
 
   @override
