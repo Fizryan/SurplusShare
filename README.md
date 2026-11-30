@@ -116,20 +116,8 @@ flutter test --no-pub
 
 ---
 
-## CI/CD (GitHub Actions)
-
-Pipeline terpadu berada di [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) langsung pada branch `master`:
-
-1. **Pull Request ke `master`**: Menjalankan job `test` (`dart format`, `flutter analyze`, `flutter test`). Tidak membangun APK maupun merilis.
-2. **Push ke `master` / Tag `v*`**: Menjalankan job `test` terlebih dahulu. Job `build_and_release` memiliki `needs: [test]` — **bila test gagal, build APK dan GitHub Release otomatis dibatalkan**.
-3. **GitHub Repository Secrets Wajib**:
-   - `API_BASE_URL` *(wajib diawali `https://`)*
-   - `GOOGLE_SERVER_CLIENT_ID` *(Web OAuth Client ID)*
-   - `GOOGLE_CLIENT_ID` *(opsional)*
-
----
-
 ## Dokumentasi API
 
 Seluruh kontrak endpoint REST API v1 terdokumentasi 1:1 di:
+
 - [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md)
