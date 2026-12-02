@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/app/shell/app_shell.dart';
 import 'package:surplus_share/core/auth/dummy/dummy_auth_repository.dart';
@@ -14,8 +15,10 @@ import 'package:surplus_share/core/theme/green/green_theme.dart';
 import 'package:surplus_share/core/theme/theme_notifier.dart';
 import 'package:surplus_share/core/theme/theme_state.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
+import 'package:surplus_share/features/admin/presentation/screens/admin_kyc_queue_screen.dart';
 import 'package:surplus_share/features/impact/data/csr_pdf_report_generator.dart';
 import 'package:surplus_share/features/impact/presentation/provider/impact_provider.dart';
+import 'package:surplus_share/features/impact/presentation/screens/account_setup_screen.dart';
 import 'package:surplus_share/features/impact/presentation/screens/impact_profile_screen.dart';
 import 'package:surplus_share/features/kyc/presentation/provider/kyc_provider.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
@@ -66,8 +69,7 @@ class _StubLocationService implements LocationService {
 
 class _StubThemeNotifier extends ThemeNotifier {
   @override
-  ThemeState build() =>
-      const ThemeState(mode: ThemeMode.light, color: AppThemeColor.green);
+  ThemeState build() => const ThemeState(mode: ThemeMode.light);
 
   @override
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -108,13 +110,16 @@ ProviderContainer _makeContainer(DateTime now) {
 Widget _wrapScreen(ProviderContainer container, Widget child) {
   final green = GreenTheme(ThemeData.light().textTheme);
   final snackbar = container.read(snackbarServiceProvider);
+  final router = GoRouter(
+    routes: [GoRoute(path: '/', builder: (_, _) => child)],
+  );
   return UncontrolledProviderScope(
     container: container,
-    child: MaterialApp(
+    child: MaterialApp.router(
       scaffoldMessengerKey: snackbar.scaffoldKey,
       theme: green.light(),
       darkTheme: green.dark(),
-      home: child,
+      routerConfig: router,
     ),
   );
 }
@@ -141,16 +146,19 @@ void main() {
         await tester.pump();
 
         expect(find.text('Paket Nasi Campur Nusantara'), findsOneWidget);
+        expect(find.byKey(const Key('feed_channel_segmented')), findsOneWidget);
         expect(
           find.byKey(const Key('feed_create_listing_fab')),
           findsOneWidget,
         );
 
-        // Open Halal & Allergen filter sheet and exclude peanuts.
+        // Open unified Filter & Sort sheet and exclude peanuts.
         await tester.tap(find.byKey(const Key('feed_safety_filter_button')));
         await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Kacang'));
         await tester.tap(find.text('Kacang'));
         await tester.pump();
+        await tester.ensureVisible(find.text('Terapkan Filter'));
         await tester.tap(find.text('Terapkan Filter'));
         await tester.pumpAndSettle();
 
@@ -188,7 +196,7 @@ void main() {
     );
 
     testWidgets(
-      'ExploreScreen allows picking manual area when GPS is unavailable',
+      'ExploreScreen uses GPS CTA without manual area picker when GPS is unset',
       (tester) async {
         final container = _makeContainer(now);
         addTearDown(container.dispose);
@@ -206,9 +214,9 @@ void main() {
         );
         await tester.pump();
 
-        await tester.tap(find.byKey(const Key('explore_pick_area_cta')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('area_preset_jakarta_pusat')));
+        expect(find.byKey(const Key('explore_pick_area_button')), findsNothing);
+        expect(find.byKey(const Key('explore_pick_area_cta')), findsNothing);
+        await tester.tap(find.text('Cari GPS'));
         await tester.pumpAndSettle();
 
         expect(find.text('Paket Nasi Campur Nusantara'), findsOneWidget);
@@ -224,9 +232,7 @@ void main() {
 
         await container
             .read(authNotifierProvider.notifier)
-            .signInWithGoogle(
-              debugAccountId: DummyAuthAccounts.donorPartner.id,
-            );
+            .signInWithGoogle(debugAccountId: DummyAuthAccounts.consumer.id);
         await container.read(listingNotifierProvider.notifier).loadListings();
         final listing = container
             .read(listingNotifierProvider)
@@ -256,6 +262,17 @@ void main() {
             .first
             .pickupPin!;
         expect(find.text(pin), findsOneWidget);
+
+        // Switch to partner staff to perform PIN handover validation.
+        await container
+            .read(authNotifierProvider.notifier)
+            .signInWithGoogle(
+              debugAccountId: DummyAuthAccounts.donorPartner.id,
+            );
+        await container
+            .read(reservationNotifierProvider.notifier)
+            .loadPartnerReservations();
+        await tester.pumpAndSettle();
 
         await tester.tap(find.text('Validasi PIN'));
         await tester.pumpAndSettle();
@@ -492,5 +509,102 @@ void main() {
 
       expect(find.text('Belum Ada Stok Tersedia'), findsOneWidget);
     });
+
+    testWidgets(
+      'ReservationsScreen shows primary view tabs on main screen without '
+      'duplicate filter chip',
+      (tester) async {
+        final container = _makeContainer(now);
+        addTearDown(container.dispose);
+
+        await container
+            .read(authNotifierProvider.notifier)
+            .signInWithGoogle(
+              debugAccountId: DummyAuthAccounts.donorPartner.id,
+            );
+
+        await tester.pumpWidget(
+          _wrapScreen(container, const ReservationsScreen()),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('reservations_view_segmented')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('reservations_active_view_chip')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('reservations_filter_button')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'AccountSetupScreen consolidates 1x store location, Halal MUI cert, '
+      'KYC, and display name settings',
+      (tester) async {
+        final container = _makeContainer(now);
+        addTearDown(container.dispose);
+
+        await container
+            .read(authNotifierProvider.notifier)
+            .signInWithGoogle(
+              debugAccountId: DummyAuthAccounts.donorPartner.id,
+            );
+
+        await tester.pumpWidget(
+          _wrapScreen(container, const AccountSetupScreen()),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Data Awal & Preferensi Akun'), findsOneWidget);
+        expect(
+          find.byKey(const Key('setup_display_name_card')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('setup_kyc_card')), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('setup_pinned_location_card')),
+          200,
+        );
+        expect(
+          find.byKey(const Key('setup_pinned_location_card')),
+          findsOneWidget,
+        );
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('profile_store_halal_card')),
+          200,
+        );
+        expect(
+          find.byKey(const Key('profile_store_halal_card')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'AdminKycQueueScreen renders search field and role filter chips',
+      (tester) async {
+        final container = _makeContainer(now);
+        addTearDown(container.dispose);
+
+        await container
+            .read(authNotifierProvider.notifier)
+            .signInWithGoogle(debugAccountId: DummyAuthAccounts.admin.id);
+
+        await tester.pumpWidget(
+          _wrapScreen(container, const AdminKycQueueScreen()),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Antrean Verifikasi Lembaga'), findsOneWidget);
+        expect(find.byKey(const Key('admin_kyc_search_field')), findsOneWidget);
+        expect(find.byKey(const Key('admin_kyc_filter_all')), findsOneWidget);
+      },
+    );
   });
 }

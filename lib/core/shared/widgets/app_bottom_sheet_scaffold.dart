@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 
 /// Opens a Material 3 modal bottom sheet with a drag handle, safe-area inset,
@@ -86,7 +87,7 @@ class AppBottomSheetScaffold extends StatelessWidget {
                 IconButton(
                   key: const Key('bottom_sheet_close_button'),
                   tooltip: 'Tutup',
-                  onPressed: () => Navigator.of(context).maybePop(),
+                  onPressed: () => context.safePop(),
                   icon: const Icon(Icons.close_rounded),
                 ),
               ],

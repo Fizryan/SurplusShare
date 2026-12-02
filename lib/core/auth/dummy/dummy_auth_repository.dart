@@ -10,6 +10,7 @@ import 'package:surplus_share/core/auth/models/auth_tokens.dart';
 import 'package:surplus_share/core/auth/repository/auth_repository.dart';
 import 'package:surplus_share/core/auth/storage/token_storage.dart';
 import 'package:surplus_share/core/permission/app_role.dart';
+import 'package:surplus_share/core/time/clock_provider.dart';
 
 @immutable
 class DummyAuthAccount {
@@ -88,12 +89,12 @@ abstract final class DummyAuthAccounts {
 /// Google Sign-In flow and issues a local JWT with the user's real Google
 /// email & display name under the selected debug role.
 class DummyAuthRepository implements AuthRepository {
-  new({required this._tokenStorage, this._googleAuthClient})
-    : _accounts = List<DummyAuthAccount>.of(DummyAuthAccounts.all);
+  new({required this._tokenStorage, this._googleAuthClient, Clock? clock})
+    : _clock = clock ?? DateTime.now;
 
   final TokenStorage _tokenStorage;
   final GoogleAuthClient? _googleAuthClient;
-  final List<DummyAuthAccount> _accounts;
+  final Clock _clock;
 
   @override
   Future<Either<AuthFailure, AuthTokens>> signInWithGoogle({
@@ -178,7 +179,7 @@ class DummyAuthRepository implements AuthRepository {
   }
 
   AuthTokens _buildTokens(DummyAuthAccount account) {
-    final now = DateTime.now().toUtc();
+    final now = _clock().toUtc();
     final exp = now.add(const Duration(hours: 2));
     final accessToken = _encodeJwt({
       'sub': account.id,
@@ -195,7 +196,7 @@ class DummyAuthRepository implements AuthRepository {
   }
 
   DummyAuthAccount? _findById(String id) {
-    for (final account in _accounts) {
+    for (final account in DummyAuthAccounts.all) {
       if (account.id == id) return account;
     }
     return null;

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:surplus_share/core/network/api_response_parser.dart';
 import 'package:surplus_share/features/listing/domain/models/food_safety_declaration.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
 
@@ -18,41 +19,53 @@ class ListingTemplate {
     required this.category,
     this.discountFormat,
     this.imageUrl,
+    this.imageKey,
+    this.allergens = const <FoodAllergen>{},
+    this.hygienist = true,
+    this.note,
   });
 
   factory fromJson(Map<String, dynamic> json) {
     final channelName = json['channel'] as String?;
-    final formatName = json['discount_format'] as String?;
-    final halalName = json['halal_status'] as String?;
+    final formatName =
+        (json['promoFormat'] ?? json['discount_format']) as String?;
+    final halalName = (json['halal'] ?? json['halal_status']) as String?;
     final categoryName = json['category'] as String?;
+    final rawAllergens = json['allergens'];
+    final parsedAllergens = <FoodAllergen>{
+      if (rawAllergens is Iterable)
+        for (final entry in rawAllergens)
+          if (entry is String) ?FoodAllergen.fromApiValue(entry),
+    };
+
     return ListingTemplate(
       id: (json['id'] as String?) ?? '',
-      title: (json['title'] as String?) ?? '',
+      title: (json['title'] ?? json['name']) as String? ?? '',
       description: (json['description'] as String?) ?? '',
-      channel: ListingChannel.values.firstWhere(
-        (v) => v.name == channelName,
-        orElse: () => ListingChannel.discount,
-      ),
-      discountFormat: formatName == null
-          ? null
-          : DiscountFormat.values.firstWhere(
-              (v) => v.name == formatName,
-              orElse: () => DiscountFormat.flashSale,
-            ),
-      originalPrice: (json['original_price'] as num?)?.toInt() ?? 0,
-      discountedPrice: (json['discounted_price'] as num?)?.toInt() ?? 0,
+      channel: ListingChannel.fromApiValue(channelName),
+      discountFormat: DiscountFormat.fromApiValue(formatName),
+      originalPrice:
+          ((json['originalPrice'] ?? json['original_price']) as num?)
+              ?.toInt() ??
+          0,
+      discountedPrice:
+          ((json['discountedPrice'] ?? json['discounted_price']) as num?)
+              ?.toInt() ??
+          0,
       defaultQuantity: (json['default_quantity'] as num?)?.toInt() ?? 5,
       pickupDurationHours:
           (json['pickup_duration_hours'] as num?)?.toInt() ?? 2,
-      halalStatus: HalalStatus.values.firstWhere(
-        (v) => v.name == halalName,
-        orElse: () => HalalStatus.halalCertified,
+      halalStatus: HalalStatus.fromApiValue(halalName),
+      category: FoodCategory.fromApiValue(categoryName),
+      imageUrl: ApiResponseParser.nonEmptyString(
+        json['imageUrl'] ?? json['image_url'],
       ),
-      category: FoodCategory.values.firstWhere(
-        (v) => v.name == categoryName,
-        orElse: () => FoodCategory.readyToEat,
+      imageKey: ApiResponseParser.nonEmptyString(
+        json['imageKey'] ?? json['image_key'],
       ),
-      imageUrl: json['image_url'] as String?,
+      allergens: Set<FoodAllergen>.unmodifiable(parsedAllergens),
+      hygienist: json['hygienist'] as bool? ?? true,
+      note: ApiResponseParser.nonEmptyString(json['note']),
     );
   }
 
@@ -68,20 +81,53 @@ class ListingTemplate {
   final HalalStatus halalStatus;
   final FoodCategory category;
   final String? imageUrl;
+  final String? imageKey;
+  final Set<FoodAllergen> allergens;
+  final bool hygienist;
+  final String? note;
+
+  /// Strict payload for `POST /api/v1/listing-templates`
+  /// (`additionalProperties: false`).
+  Map<String, dynamic> toCreateRequestJson() {
+    final trimmedTitle = title.trim();
+    final trimmedDesc = description.trim();
+    final trimmedNote = note?.trim();
+    return <String, dynamic>{
+      'name': trimmedTitle,
+      'title': trimmedTitle,
+      'description': trimmedDesc,
+      'channel': channel.apiValue,
+      if (channel == ListingChannel.discount) ...<String, dynamic>{
+        'promoFormat': (discountFormat ?? DiscountFormat.flashSale).apiValue,
+        'originalPrice': originalPrice,
+        'discountedPrice': discountedPrice,
+      },
+      'halal': halalStatus.apiValue,
+      'category': category.apiValue,
+      'allergens': [for (final allergen in allergens) allergen.apiValue],
+      'hygienist': hygienist,
+      if (trimmedNote != null && trimmedNote.isNotEmpty) 'note': trimmedNote,
+      'imageKey': imageKey ?? '',
+    };
+  }
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'title': title,
     'description': description,
-    'channel': channel.name,
-    'discount_format': discountFormat?.name,
+    'channel': channel.apiValue,
+    'discount_format': discountFormat?.apiValue,
     'original_price': originalPrice,
     'discounted_price': discountedPrice,
     'default_quantity': defaultQuantity,
     'pickup_duration_hours': pickupDurationHours,
-    'halal_status': halalStatus.name,
-    'category': category.name,
+    'halal_status': halalStatus.apiValue,
+    'category': category.apiValue,
     'image_url': imageUrl,
+    'image_key': imageKey,
+    'allergens': [for (final allergen in allergens) allergen.apiValue],
+    'hygienist': hygienist,
+    'note': note,
   };
 
   @override
@@ -99,7 +145,11 @@ class ListingTemplate {
         other.pickupDurationHours == pickupDurationHours &&
         other.halalStatus == halalStatus &&
         other.category == category &&
-        other.imageUrl == imageUrl;
+        other.imageUrl == imageUrl &&
+        other.imageKey == imageKey &&
+        setEquals(other.allergens, allergens) &&
+        other.hygienist == hygienist &&
+        other.note == note;
   }
 
   @override
@@ -116,5 +166,9 @@ class ListingTemplate {
     halalStatus,
     category,
     imageUrl,
+    imageKey,
+    Object.hashAllUnordered(allergens),
+    hygienist,
+    note,
   );
 }

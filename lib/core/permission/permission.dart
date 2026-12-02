@@ -8,4 +8,5 @@ enum Permission {
   exportCsrReport,
   manageDistribution,
   reviewKyc,
+  manageUserRoles,
 }

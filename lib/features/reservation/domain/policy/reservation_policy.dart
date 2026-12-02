@@ -2,13 +2,14 @@ import 'dart:math';
 
 import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/core/permission/permission.dart';
+import 'package:surplus_share/core/utils/handover_qr_codec.dart';
 import 'package:surplus_share/features/reservation/domain/models/reservation.dart';
 
 /// Pure domain rules for reservation PIN generation, verification, and access.
 abstract final class ReservationPolicy {
-  static const int pinLength = 6;
+  static const int pinLength = HandoverQrCodec.pinLength;
   static const int maxPinAttempts = 5;
-  static const Duration paymentTimeout = Duration(minutes: 15);
+  static const Duration paymentTimeout = Reservation.defaultPaymentTimeout;
 
   static final Random _secureRandom = Random.secure();
 

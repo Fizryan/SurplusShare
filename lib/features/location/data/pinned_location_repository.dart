@@ -124,8 +124,12 @@ class RemotePinnedLocationRepository implements PinnedLocationRepository {
           ),
         ),
       );
-    } on Object catch (e) {
-      return left(LocationUnknownFailure(e.toString()));
+    } on Object {
+      return left(
+        const LocationUnknownFailure(
+          'Gagal memuat titik lokasi tetap. Silakan coba lagi.',
+        ),
+      );
     }
   }
 
@@ -163,8 +167,12 @@ class RemotePinnedLocationRepository implements PinnedLocationRepository {
           ),
         ),
       );
-    } on Object catch (e) {
-      return left(LocationUnknownFailure(e.toString()));
+    } on Object {
+      return left(
+        const LocationUnknownFailure(
+          'Gagal menyimpan titik lokasi tetap. Silakan coba lagi.',
+        ),
+      );
     }
   }
 
@@ -194,8 +202,12 @@ class RemotePinnedLocationRepository implements PinnedLocationRepository {
           ),
         ),
       );
-    } on Object catch (e) {
-      return left(LocationUnknownFailure(e.toString()));
+    } on Object {
+      return left(
+        const LocationUnknownFailure(
+          'Gagal memuat daftar lokasi penerima terverifikasi.',
+        ),
+      );
     }
   }
 
@@ -220,8 +232,10 @@ class RemotePinnedLocationRepository implements PinnedLocationRepository {
           ),
         ),
       );
-    } on Object catch (e) {
-      return left(LocationUnknownFailure(e.toString()));
+    } on Object {
+      return left(
+        const LocationUnknownFailure('Gagal memuat daftar lokasi mitra.'),
+      );
     }
   }
 }

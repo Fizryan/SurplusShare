@@ -1,24 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 
-enum AppThemeColor { green }
-
 @immutable
 class ThemeState {
-  const new({required this.mode, required this.color});
+  const new({required this.mode});
 
   final ThemeMode mode;
-  final AppThemeColor color;
 
-  ThemeState copyWith({ThemeMode? mode, AppThemeColor? color}) {
-    return ThemeState(mode: mode ?? this.mode, color: color ?? this.color);
+  ThemeState copyWith({ThemeMode? mode}) {
+    return ThemeState(mode: mode ?? this.mode);
   }
 
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
-    return other is ThemeState && other.mode == mode && other.color == color;
+    return other is ThemeState && other.mode == mode;
   }
 
   @override
-  int get hashCode => Object.hash(mode, color);
+  int get hashCode => mode.hashCode;
 }

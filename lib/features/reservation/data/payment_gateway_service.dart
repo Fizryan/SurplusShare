@@ -33,26 +33,26 @@ class RemotePaymentGatewayService implements PaymentGatewayService {
     );
     final map = ApiResponseParser.unwrapMap(response.data);
     final rawUrl =
-        (map['paymentUrl'] ?? map['checkoutUrl'] ?? map['checkout_url'])
-            as String?;
-    if (rawUrl == null || rawUrl.trim().isEmpty) {
+        map['paymentUrl'] ?? map['checkoutUrl'] ?? map['checkout_url'];
+    if (rawUrl is! String || rawUrl.trim().isEmpty) {
       throw const FormatException('URL pembayaran Xendit tidak tersedia.');
     }
-    final uri = Uri.parse(rawUrl.trim());
-    if (uri.scheme != 'https' || uri.host.isEmpty) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
       throw const FormatException(
         'URL pembayaran tidak aman; wajib menggunakan HTTPS.',
       );
     }
-    final rawExp = (map['expiresAt'] ?? map['expires_at']) as String?;
+    final rawExp = map['expiresAt'] ?? map['expires_at'];
+    final parsedExp = rawExp is String
+        ? DateTime.tryParse(rawExp)?.toUtc()
+        : null;
     return PaymentSession(
       sessionId: (map['sessionId'] as String?) ?? 'xendit-$reservationId',
       checkoutUrl: uri,
       method: method,
       amount: amount,
-      expiresAt: rawExp != null
-          ? DateTime.parse(rawExp).toUtc()
-          : expiresAt.toUtc(),
+      expiresAt: parsedExp ?? expiresAt.toUtc(),
     );
   }
 }

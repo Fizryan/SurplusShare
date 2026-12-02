@@ -9,6 +9,7 @@ import 'package:surplus_share/core/auth/models/jwt_claims.dart';
 import 'package:surplus_share/core/auth/storage/token_storage.dart';
 import 'package:surplus_share/core/network/api_endpoints.dart';
 import 'package:surplus_share/core/network/api_response_parser.dart';
+import 'package:surplus_share/core/time/clock_provider.dart';
 
 abstract interface class AuthRepository {
   /// Signs in (or registers on first login) via Google OAuth and exchanges
@@ -29,11 +30,13 @@ class AuthRepositoryImpl implements AuthRepository {
     required this._dio,
     required this._tokenStorage,
     required this._googleAuthClient,
-  });
+    Clock? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   final Dio _dio;
   final TokenStorage _tokenStorage;
   final GoogleAuthClient _googleAuthClient;
+  final Clock _clock;
 
   @override
   Future<Either<AuthFailure, AuthTokens>> signInWithGoogle({
@@ -120,9 +123,10 @@ class AuthRepositoryImpl implements AuthRepository {
         return right(stored);
       }
 
-      final claims = JwtClaims.fromSessionUserJson(data);
-      final hydrated = stored.copyWith(claims: claims);
-      if (claims != null) {
+      final parsedClaims = JwtClaims.fromSessionUserJson(data);
+      final mergedClaims = parsedClaims?.mergeWith(stored.claims);
+      final hydrated = stored.copyWith(claims: mergedClaims);
+      if (mergedClaims != null) {
         await _tokenStorage.saveTokens(hydrated);
       }
       return right(hydrated);
@@ -136,7 +140,7 @@ class AuthRepositoryImpl implements AuthRepository {
           (stored != null ? JwtClaims.tryParse(stored.accessToken) : null);
       if (stored != null &&
           cachedClaims != null &&
-          !cachedClaims.isExpired &&
+          !cachedClaims.isExpiringSoon(buffer: Duration.zero, now: _clock()) &&
           _isTransientNetworkError(e)) {
         return right(stored.copyWith(claims: cachedClaims));
       }

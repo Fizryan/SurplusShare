@@ -8,7 +8,7 @@ import 'package:surplus_share/core/network/api_response_parser.dart';
 import 'package:surplus_share/core/network/r2_presigned_uploader.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_failure.dart';
 
-const int _maxPhotoBytes = 5 * 1024 * 1024;
+const int _maxPhotoBytes = R2PresignedUploader.defaultMaxBytes;
 const Set<String> _allowedPhotoExt = {'.jpg', '.jpeg', '.png', '.webp'};
 
 /// Result of picking and uploading a listing photo:

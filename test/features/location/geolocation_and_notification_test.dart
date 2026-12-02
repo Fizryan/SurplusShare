@@ -76,7 +76,7 @@ void main() {
         final cache = InMemoryCacheStore(clock: () => now);
         // Pre-seed cache with Jakarta Pusat location near seeded listings.
         await cache.writeJson(
-          CacheKeys.lastLocation,
+          CacheKeys.lastLocationFor(DummyAuthAccounts.consumer.id),
           const GeoPoint(latitude: -6.2088, longitude: 106.8456).toJson(),
           ttl: const Duration(minutes: 30),
         );
@@ -157,19 +157,18 @@ void main() {
         );
         addTearDown(container.dispose);
 
-        await container
-            .read(locationNotifierProvider.notifier)
-            .refreshLocation();
-        await container
-            .read(locationNotifierProvider.notifier)
-            .setNotificationRadius(2);
-
         // Partner creates nearby Flash Sale (~0.5 km) -> triggers withinRadius.
         await container
             .read(authNotifierProvider.notifier)
             .signInWithGoogle(
               debugAccountId: DummyAuthAccounts.donorPartner.id,
             );
+        await container
+            .read(locationNotifierProvider.notifier)
+            .refreshLocation();
+        await container
+            .read(locationNotifierProvider.notifier)
+            .setNotificationRadius(2);
 
         final start = now.add(const Duration(hours: 1));
         final end = now.add(const Duration(hours: 3));
@@ -257,6 +256,9 @@ void main() {
             .signInWithGoogle(
               debugAccountId: DummyAuthAccounts.verifiedRecipient.id,
             );
+        await container
+            .read(locationNotifierProvider.notifier)
+            .refreshLocation();
         await container
             .read(locationNotifierProvider.notifier)
             .toggleFavoritePartner(DummyAuthAccounts.donorPartner.id);

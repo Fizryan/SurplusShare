@@ -102,6 +102,7 @@ class DistributionTask {
     this.acceptedAt,
     this.pickedUpAt,
     this.deliveredAt,
+    this.reviewId,
   });
 
   factory fromJson(Map<String, dynamic> json) {
@@ -142,9 +143,11 @@ class DistributionTask {
           : fallbackPoint,
       portions: ((json['qty'] ?? json['portions']) as num?)?.toInt() ?? 1,
       status: DistributionStatus.fromApiValue(statusName),
-      createdAt: DateTime.parse(
-        (json['createdAt'] ?? json['created_at']) as String,
-      ).toUtc(),
+      createdAt:
+          DateTime.tryParse(
+            (json['createdAt'] ?? json['created_at'])?.toString() ?? '',
+          )?.toUtc() ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
       volunteerId: (json['volunteerId'] ?? json['volunteer_id']) as String?,
       volunteerName:
           (json['volunteerName'] ?? json['volunteer_name']) as String?,
@@ -163,6 +166,7 @@ class DistributionTask {
       deliveredAt: _parseOptionalDate(
         (json['deliveredAt'] ?? json['delivered_at']) as String?,
       ),
+      reviewId: (json['reviewId'] ?? json['review_id']) as String?,
     );
   }
 
@@ -192,6 +196,7 @@ class DistributionTask {
   final DateTime? acceptedAt;
   final DateTime? pickedUpAt;
   final DateTime? deliveredAt;
+  final String? reviewId;
 
   static String deriveOrderCode(String id) {
     final cleaned = id.replaceAll(RegExp('[^a-zA-Z0-9]'), '').toUpperCase();
@@ -216,6 +221,7 @@ class DistributionTask {
     DateTime? acceptedAt,
     DateTime? pickedUpAt,
     DateTime? deliveredAt,
+    String? reviewId,
   }) {
     return DistributionTask(
       id: id,
@@ -242,6 +248,7 @@ class DistributionTask {
       acceptedAt: acceptedAt ?? this.acceptedAt,
       pickedUpAt: pickedUpAt ?? this.pickedUpAt,
       deliveredAt: deliveredAt ?? this.deliveredAt,
+      reviewId: reviewId ?? this.reviewId,
     );
   }
 
@@ -270,6 +277,7 @@ class DistributionTask {
     'accepted_at': acceptedAt?.toUtc().toIso8601String(),
     'picked_up_at': pickedUpAt?.toUtc().toIso8601String(),
     'delivered_at': deliveredAt?.toUtc().toIso8601String(),
+    'review_id': reviewId,
   };
 
   @override
@@ -299,7 +307,8 @@ class DistributionTask {
         other.failedPinAttempts == failedPinAttempts &&
         other.acceptedAt == acceptedAt &&
         other.pickedUpAt == pickedUpAt &&
-        other.deliveredAt == deliveredAt;
+        other.deliveredAt == deliveredAt &&
+        other.reviewId == reviewId;
   }
 
   @override
@@ -328,8 +337,9 @@ class DistributionTask {
     acceptedAt,
     pickedUpAt,
     deliveredAt,
+    reviewId,
   ]);
 }
 
 DateTime? _parseOptionalDate(String? raw) =>
-    raw == null ? null : DateTime.parse(raw).toUtc();
+    raw == null ? null : DateTime.tryParse(raw)?.toUtc();

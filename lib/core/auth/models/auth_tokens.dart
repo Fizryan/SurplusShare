@@ -48,8 +48,6 @@ class AuthTokens {
     return json;
   }
 
-  Map<String, dynamic> toJson() => {'access_token': accessToken};
-
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;

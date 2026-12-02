@@ -117,15 +117,13 @@ class GeolocatorLocationService implements LocationService {
 
       return left(
         const LocationTimeoutFailure(
-          'Sinyal GPS timeout. Gunakan "Pilih Area" untuk memilih lokasi '
-          'secara manual.',
+          'Sinyal GPS timeout. Pastikan GPS aktif lalu coba perbarui lokasi.',
         ),
       );
     } on TimeoutException {
       return left(
         const LocationTimeoutFailure(
-          'Sinyal GPS timeout. Gunakan "Pilih Area" untuk memilih lokasi '
-          'secara manual.',
+          'Sinyal GPS timeout. Pastikan GPS aktif lalu coba perbarui lokasi.',
         ),
       );
     } on Object catch (e) {

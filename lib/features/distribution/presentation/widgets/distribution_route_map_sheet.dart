@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_map/flutter_map.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:surplus_share/core/config/app_map_config.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
+import 'package:surplus_share/core/shared/widgets/app_map_container.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/core/utils/external_map_launcher.dart';
 import 'package:surplus_share/features/distribution/domain/models/distribution_task.dart';
@@ -40,92 +40,74 @@ class DistributionRouteMapSheet extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ClipRRect(
-            borderRadius: AppRadius.circular(AppRadius.lg),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: colorScheme.surfaceContainerLow,
-                border: Border.all(
-                  color: colorScheme.outlineVariant.withValues(alpha: 0.7),
-                ),
-                borderRadius: AppRadius.circular(AppRadius.lg),
-              ),
-              child: SizedBox(
-                height: 240,
-                child: FlutterMap(
-                  options: MapOptions(
-                    initialCenter: center.toLatLng(),
-                    initialZoom: 13,
-                  ),
-                  children: [
-                    if (enableNetworkTiles)
-                      TileLayer(
-                        urlTemplate: AppMapConfig.tileUrlTemplate,
-                        userAgentPackageName: AppMapConfig.userAgentPackageName,
-                      ),
-                    PolylineLayer(
-                      polylines: [
-                        Polyline(
-                          points: [pickup, dropoff],
-                          strokeWidth: 3,
-                          color: colorScheme.primary,
-                        ),
-                      ],
-                    ),
-                    MarkerLayer(
-                      markers: [
-                        Marker(
-                          point: pickup,
-                          width: 40,
-                          height: 40,
-                          child: Tooltip(
-                            message: 'Pickup: ${task.partnerName}',
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: colorScheme.primary,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: colorScheme.onPrimary,
-                                  width: 2,
-                                ),
-                              ),
-                              child: Icon(
-                                Icons.storefront_rounded,
-                                size: 18,
-                                color: colorScheme.onPrimary,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Marker(
-                          point: dropoff,
-                          width: 40,
-                          height: 40,
-                          child: Tooltip(
-                            message: 'Drop-off: ${task.recipientName}',
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: colorScheme.tertiary,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: colorScheme.onTertiary,
-                                  width: 2,
-                                ),
-                              ),
-                              child: Icon(
-                                Icons.volunteer_activism_rounded,
-                                size: 18,
-                                color: colorScheme.onTertiary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
+          AppMapContainer(
+            height: 240,
+            enableNetworkTiles: enableNetworkTiles,
+            options: MapOptions(
+              initialCenter: center.toLatLng(),
+              initialZoom: 13,
             ),
+            layers: [
+              PolylineLayer(
+                polylines: [
+                  Polyline(
+                    points: [pickup, dropoff],
+                    strokeWidth: 3,
+                    color: colorScheme.primary,
+                  ),
+                ],
+              ),
+              MarkerLayer(
+                markers: [
+                  Marker(
+                    point: pickup,
+                    width: 40,
+                    height: 40,
+                    child: Tooltip(
+                      message: 'Pickup: ${task.partnerName}',
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: colorScheme.primary,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: colorScheme.onPrimary,
+                            width: 2,
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.storefront_rounded,
+                          size: 18,
+                          color: colorScheme.onPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Marker(
+                    point: dropoff,
+                    width: 40,
+                    height: 40,
+                    child: Tooltip(
+                      message: 'Drop-off: ${task.recipientName}',
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: colorScheme.tertiary,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: colorScheme.onTertiary,
+                            width: 2,
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.volunteer_activism_rounded,
+                          size: 18,
+                          color: colorScheme.onTertiary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
           const SizedBox(height: AppSpacing.md),
           _StopRow(

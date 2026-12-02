@@ -17,24 +17,32 @@ void main() {
   });
 
   group('SecureTokenStorage', () {
-    test('saveTokens writes session token', () async {
-      when(
-        () => secureStorage.write(
-          key: any(named: 'key'),
-          value: any(named: 'value'),
-        ),
-      ).thenAnswer((_) async {});
+    test(
+      'saveTokens writes session token and clears stale claims when null',
+      () async {
+        when(
+          () => secureStorage.write(
+            key: any(named: 'key'),
+            value: any(named: 'value'),
+          ),
+        ).thenAnswer((_) async {});
+        when(() => secureStorage.delete(key: any(named: 'key')))
+            .thenAnswer((_) async {});
 
-      const tokens = AuthTokens(accessToken: 'access-1');
-      await tokenStorage.saveTokens(tokens);
+        const tokens = AuthTokens(accessToken: 'access-1');
+        await tokenStorage.saveTokens(tokens);
 
-      verify(
-        () => secureStorage.write(
-          key: SecureTokenStorage.accessTokenKey,
-          value: 'access-1',
-        ),
-      ).called(1);
-    });
+        verify(
+          () => secureStorage.write(
+            key: SecureTokenStorage.accessTokenKey,
+            value: 'access-1',
+          ),
+        ).called(1);
+        verify(
+          () => secureStorage.delete(key: SecureTokenStorage.sessionClaimsKey),
+        ).called(1);
+      },
+    );
 
     test('getTokens returns AuthTokens when stored', () async {
       when(() => secureStorage.read(key: SecureTokenStorage.accessTokenKey))
@@ -76,6 +84,8 @@ void main() {
             value: any(named: 'value'),
           ),
         ).thenAnswer((_) async {});
+        when(() => secureStorage.delete(key: any(named: 'key')))
+            .thenAnswer((_) async {});
 
         await tokenStorage.saveTokens(
           const AuthTokens(accessToken: 'cached-a'),

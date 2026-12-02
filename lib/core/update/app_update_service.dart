@@ -22,7 +22,7 @@ class AppVersion implements Comparable<AppVersion> {
   });
 
   static final RegExp _tagPattern = RegExp(
-    r'^v?(\d+)\.(\d+)\.(\d+)(?:(?:\+|-build\.)(\d+))?',
+    r'^v?(\d+)\.(\d+)\.(\d+)(?:(?:\+|-build\.)(\d+))?$',
     caseSensitive: false,
   );
 
@@ -111,58 +111,22 @@ class AppReleaseInfo {
 typedef InstalledVersionLoader = Future<AppVersion?> Function();
 typedef ApkInstaller = Future<bool> Function(String apkFilePath);
 
-class GitHubReleaseUpdateService {
-  const new({
-    required this._dio,
-    this.repository = defaultRepository,
-    this._loadInstalledVersion,
-    this._installApk,
-  });
+/// Shared base contract for in-app Android APK updaters.
+///
+/// Handles installed version lookup, atomic `.part` -> `.apk` downloads with
+/// stale artifact cleanup, and Android package installer invocation.
+abstract class AppUpdateService {
+  const new({required this._dio, this._loadInstalledVersion, this._installApk});
 
-  static const String defaultRepository = String.fromEnvironment(
-    'GITHUB_RELEASE_REPO',
-    defaultValue: 'Fizryan/SurplusShare',
-  );
-
-  static const Set<String> _allowedApkHosts = {
-    'github.com',
-    'objects.githubusercontent.com',
-    'release-assets.githubusercontent.com',
-  };
-
+  @protected
   final Dio _dio;
-  final String repository;
   final InstalledVersionLoader? _loadInstalledVersion;
   final ApkInstaller? _installApk;
 
-  /// Checks GitHub Releases API for a newer APK release than the installed app.
-  /// Returns `null` silently if already up to date, offline, or rate-limited.
-  Future<AppReleaseInfo?> checkForUpdate() async {
-    try {
-      final installed = await _getInstalledVersion();
-      if (installed == null) return null;
-
-      final response = await _dio.get<Map<String, dynamic>>(
-        'https://api.github.com/repos/$repository/releases/latest',
-        options: Options(
-          headers: const <String, dynamic>{
-            'Accept': 'application/vnd.github+json',
-          },
-          receiveTimeout: const Duration(seconds: 8),
-          sendTimeout: const Duration(seconds: 8),
-        ),
-      );
-      final data = response.data;
-      if (data == null) return null;
-
-      final release = parseReleaseJson(data);
-      if (release == null) return null;
-      return release.version.isNewerThan(installed) ? release : null;
-    } on Object {
-      // Fail-silent on startup so offline/rate-limit never disrupts app usage.
-      return null;
-    }
-  }
+  /// Checks the configured update source for a newer APK than the installed
+  /// app. Returns `null` silently if already up to date, unconfigured, or
+  /// offline.
+  Future<AppReleaseInfo?> checkForUpdate();
 
   /// Downloads the release `.apk` atomically (`.part` -> `.apk`) into a
   /// cleaned temporary directory and returns the final local file path.
@@ -224,22 +188,8 @@ class GitHubReleaseUpdateService {
     return await installer(apkFilePath);
   }
 
-  /// Convenience wrapper that downloads the release `.apk` and immediately
-  /// launches the Android package installer.
-  Future<bool> downloadAndInstall(
-    AppReleaseInfo release, {
-    void Function(double progress)? onProgress,
-    CancelToken? cancelToken,
-  }) async {
-    final path = await downloadApk(
-      release,
-      onProgress: onProgress,
-      cancelToken: cancelToken,
-    );
-    return await installApk(path);
-  }
-
-  Future<AppVersion?> _getInstalledVersion() async {
+  @protected
+  Future<AppVersion?> getInstalledVersion() async {
     if (_loadInstalledVersion != null) {
       return await _loadInstalledVersion();
     }
@@ -253,6 +203,57 @@ class GitHubReleaseUpdateService {
       type: 'application/vnd.android.package-archive',
     );
     return result.type == ResultType.done;
+  }
+}
+
+/// Release/profile updater backed by GitHub Releases (`/releases/latest`).
+class GitHubReleaseUpdateService extends AppUpdateService {
+  const new({
+    required super.dio,
+    this.repository = defaultRepository,
+    super.loadInstalledVersion,
+    super.installApk,
+  });
+
+  static const String defaultRepository = String.fromEnvironment(
+    'GITHUB_RELEASE_REPO',
+    defaultValue: 'Fizryan/SurplusShare',
+  );
+
+  static const Set<String> _allowedApkHosts = {
+    'github.com',
+    'objects.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+  };
+
+  final String repository;
+
+  @override
+  Future<AppReleaseInfo?> checkForUpdate() async {
+    try {
+      final installed = await getInstalledVersion();
+      if (installed == null) return null;
+
+      final response = await _dio.get<Map<String, dynamic>>(
+        'https://api.github.com/repos/$repository/releases/latest',
+        options: Options(
+          headers: const <String, dynamic>{
+            'Accept': 'application/vnd.github+json',
+          },
+          receiveTimeout: const Duration(seconds: 8),
+          sendTimeout: const Duration(seconds: 8),
+        ),
+      );
+      final data = response.data;
+      if (data == null) return null;
+
+      final release = parseReleaseJson(data);
+      if (release == null) return null;
+      return release.version.isNewerThan(installed) ? release : null;
+    } on Object {
+      // Fail-silent on startup so offline/rate-limit never disrupts app usage.
+      return null;
+    }
   }
 
   /// Parses a GitHub `/releases/latest` JSON payload and strictly validates
@@ -290,6 +291,118 @@ class GitHubReleaseUpdateService {
   }
 }
 
-final appUpdateServiceProvider = Provider<GitHubReleaseUpdateService>((ref) {
-  return GitHubReleaseUpdateService(dio: ref.watch(publicDioProvider));
+/// Debug-only updater backed by a private JSON manifest supplied at build time
+/// via `--dart-define=DEBUG_UPDATE_MANIFEST_URL=https://.../latest.json` (or
+/// `--dart-define-from-file`). Never hardcodes the endpoint in source code.
+class DebugManifestUpdateService extends AppUpdateService {
+  const new({
+    required super.dio,
+    this.manifestUrl = defaultManifestUrl,
+    super.loadInstalledVersion,
+    super.installApk,
+  });
+
+  static const String defaultManifestUrl = String.fromEnvironment(
+    'DEBUG_UPDATE_MANIFEST_URL',
+  );
+
+  final String manifestUrl;
+
+  @override
+  Future<AppReleaseInfo?> checkForUpdate() async {
+    final manifestUri = Uri.tryParse(manifestUrl.trim());
+    if (manifestUri == null ||
+        manifestUri.scheme != 'https' ||
+        manifestUri.host.isEmpty) {
+      return null;
+    }
+
+    try {
+      final installed = await getInstalledVersion();
+      if (installed == null) return null;
+
+      final response = await _dio.get<Map<String, dynamic>>(
+        manifestUri.toString(),
+        options: Options(
+          headers: const <String, dynamic>{
+            'Accept': 'application/json',
+            'Cache-Control': 'no-cache',
+          },
+          receiveTimeout: const Duration(seconds: 8),
+          sendTimeout: const Duration(seconds: 8),
+        ),
+      );
+      final data = response.data;
+      if (data == null) return null;
+
+      final release = parseManifestJson(data, allowedHost: manifestUri.host);
+      if (release == null) return null;
+      return release.version.isNewerThan(installed) ? release : null;
+    } on Object {
+      // Fail-silent on startup so offline/timeout never disrupts debug runs.
+      return null;
+    }
+  }
+
+  /// Parses a debug `latest.json` payload (`version`, `build_number`,
+  /// `apk_url`, optional `updated_at`) and validates that `apk_url` uses HTTPS
+  /// on [allowedHost] and points to a `.apk` file.
+  static AppReleaseInfo? parseManifestJson(
+    Map<String, dynamic> json, {
+    required String allowedHost,
+  }) {
+    final rawVersion = (json['version'] as String?)?.trim();
+    if (rawVersion == null || rawVersion.isEmpty) return null;
+
+    final rawBuild = json['build_number'];
+    final buildNumber = switch (rawBuild) {
+      final int value when value > 0 => value,
+      final String value => int.tryParse(value.trim()),
+      _ => null,
+    };
+    if (buildNumber == null || buildNumber <= 0) return null;
+
+    final version = AppVersion.tryParse(
+      rawVersion,
+      fallbackBuild: '$buildNumber',
+    );
+    if (version == null) return null;
+
+    final rawApkUrl = (json['apk_url'] as String?)?.trim() ?? '';
+    final apkUri = Uri.tryParse(rawApkUrl);
+    final normalizedHost = allowedHost.trim().toLowerCase();
+    if (apkUri == null ||
+        normalizedHost.isEmpty ||
+        apkUri.scheme != 'https' ||
+        apkUri.host.toLowerCase() != normalizedHost ||
+        !apkUri.path.toLowerCase().endsWith('.apk')) {
+      return null;
+    }
+
+    final fileName = p.basename(apkUri.path);
+    if (fileName.isEmpty || !fileName.toLowerCase().endsWith('.apk')) {
+      return null;
+    }
+
+    final updatedAt = (json['updated_at'] as String?)?.trim() ?? '';
+    final changelog = updatedAt.isNotEmpty
+        ? 'Pembaruan debug tersedia ($updatedAt)'
+        : '';
+
+    return AppReleaseInfo(
+      tagName: 'v$version (Debug)',
+      version: version,
+      apkDownloadUrl: apkUri,
+      apkFileName: fileName,
+      changelog: changelog,
+    );
+  }
+}
+
+final appUpdateServiceProvider = Provider<AppUpdateService>((ref) {
+  final dio = ref.watch(publicDioProvider);
+  if (kDebugMode) {
+    return DebugManifestUpdateService(dio: dio);
+  }
+  return GitHubReleaseUpdateService(dio: dio);
 });

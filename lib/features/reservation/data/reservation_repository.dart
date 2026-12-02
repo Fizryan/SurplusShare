@@ -58,11 +58,9 @@ abstract interface class ReservationRepository {
     required String reservationId,
   });
 
-  Future<Either<ReservationFailure, Reservation>> unlockPickupPin({
+  Future<Either<ReservationFailure, Unit>> unlockPickupPin({
     required String reservationId,
   });
-
-  Future<Either<ReservationFailure, List<HandoverReceipt>>> getMyReceipts();
 
   Future<Either<ReservationFailure, List<HandoverReceipt>>>
   getPartnerReceipts();
@@ -469,31 +467,14 @@ class InMemoryReservationRepository implements ReservationRepository {
   }
 
   @override
-  Future<Either<ReservationFailure, Reservation>> unlockPickupPin({
-    required String reservationId,
-  }) async {
-    final idx = _reservations.indexWhere((r) => r.id == reservationId);
-    if (idx == -1) return left(const ReservationNotFoundFailure());
-    final updated = _reservations[idx].copyWith(failedPinAttempts: 0);
-    _reservations[idx] = updated;
-    return right(updated);
-  }
-
-  @override
   Future<Either<ReservationFailure, List<HandoverReceipt>>>
-  getMyReceipts() async {
+  getPartnerReceipts() async {
     return right(
       List<HandoverReceipt>.unmodifiable([
         for (final r in _reservations)
           if (r.receipt != null) r.receipt!,
       ]),
     );
-  }
-
-  @override
-  Future<Either<ReservationFailure, List<HandoverReceipt>>>
-  getPartnerReceipts() {
-    return getMyReceipts();
   }
 
   @override
@@ -554,6 +535,16 @@ class InMemoryReservationRepository implements ReservationRepository {
         :final message,
       ) => ReservationValidationFailure(message),
     };
+  }
+
+  @override
+  Future<Either<ReservationFailure, Unit>> unlockPickupPin({
+    required String reservationId,
+  }) async {
+    final index = _reservations.indexWhere((r) => r.id == reservationId);
+    if (index == -1) return left(const ReservationNotFoundFailure());
+    _reservations[index] = _reservations[index].copyWith(failedPinAttempts: 0);
+    return right(unit);
   }
 
   ReservationFailure _mapKycFailure(KycFailure failure) {

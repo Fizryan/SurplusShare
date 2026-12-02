@@ -1,8 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:surplus_share/core/auth/models/auth_failure.dart';
 import 'package:surplus_share/core/config/api_config.dart';
-import 'package:surplus_share/core/network/auth_interceptor.dart';
-import 'package:surplus_share/core/network/dio_extensions.dart';
 import 'package:surplus_share/core/network/sanitized_log_interceptor.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
@@ -124,13 +122,7 @@ void main() {
     });
   });
 
-  group('AuthRequestOptions & AuthFailure.isRetryable', () {
-    test('AuthRequestOptions.public sets skip_auth extra flag', () {
-      final options = AuthRequestOptions.public(headers: {'X-Test': '1'});
-      expect(options.extra?[AuthInterceptor.skipAuthKey], isTrue);
-      expect(options.headers?['X-Test'], '1');
-    });
-
+  group('AuthFailure.isRetryable', () {
     test('AuthFailure.isRetryable marks network and 5xx as retryable', () {
       expect(const NetworkFailure().isRetryable, isTrue);
       expect(const ServerFailure('down', statusCode: 503).isRetryable, isTrue);

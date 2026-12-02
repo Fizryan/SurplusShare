@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
 import 'package:surplus_share/core/permission/app_role.dart';
@@ -14,33 +15,113 @@ import 'package:surplus_share/features/kyc/domain/models/submit_kyc_input.dart';
 import 'package:surplus_share/features/kyc/presentation/provider/kyc_provider.dart';
 
 class SubmitKycSheet extends ConsumerStatefulWidget {
-  const new({super.key});
+  const new({required this.requestedRole, super.key});
+
+  final AppRole requestedRole;
 
   @override
   ConsumerState<SubmitKycSheet> createState() => _SubmitKycSheetState();
 }
 
-class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
-  static final _phonePattern = RegExp(r'^[0-9]{10,15}$');
+class _KycRoleFormSpec {
+  const new({
+    required this.sheetTitle,
+    required this.defaultCategory,
+    required this.selectableCategories,
+    required this.orgLabel,
+    required this.orgEmptyError,
+    required this.addressLabel,
+    required this.beneficiaryLabel,
+    required this.defaultBeneficiaryCount,
+    required this.primaryDocType,
+    required this.primaryDocTitle,
+    required this.idCardDocTitle,
+  });
 
+  factory forRole(AppRole role) => switch (role) {
+    AppRole.donorPartner => const _KycRoleFormSpec(
+      sheetTitle: 'Verifikasi Mitra Donor',
+      defaultCategory: RecipientCategory.socialFoundation,
+      selectableCategories: [],
+      orgLabel: 'Nama Usaha / Restoran / Toko',
+      orgEmptyError: 'Nama usaha wajib diisi.',
+      addressLabel: 'Alamat Lengkap Outlet',
+      beneficiaryLabel: 'Porsi / Hari',
+      defaultBeneficiaryCount: '25',
+      primaryDocType: KycDocumentType.legalCertificate,
+      primaryDocTitle: 'NIB / SIUP / Legalitas Usaha',
+      idCardDocTitle: 'KTP Pemilik / Penanggung Jawab',
+    ),
+    AppRole.volunteer => const _KycRoleFormSpec(
+      sheetTitle: 'Verifikasi Relawan Distribusi',
+      defaultCategory: RecipientCategory.distributionVolunteer,
+      selectableCategories: [],
+      orgLabel: 'Nama Komunitas / Tim Relawan',
+      orgEmptyError: 'Nama komunitas atau tim relawan wajib diisi.',
+      addressLabel: 'Alamat Domisili / Basecamp',
+      beneficiaryLabel: 'Target Penerima',
+      defaultBeneficiaryCount: '15',
+      primaryDocType: KycDocumentType.officialRecommendationLetter,
+      primaryDocTitle: 'Surat Keterangan RT/RW/Komunitas',
+      idCardDocTitle: 'KTP Relawan',
+    ),
+    AppRole.verifiedRecipient ||
+    AppRole.consumer ||
+    AppRole.admin => const _KycRoleFormSpec(
+      sheetTitle: 'Verifikasi Penerima Donasi',
+      defaultCategory: RecipientCategory.orphanage,
+      selectableCategories: [
+        RecipientCategory.orphanage,
+        RecipientCategory.socialFoundation,
+      ],
+      orgLabel: 'Nama Panti / Yayasan',
+      orgEmptyError: 'Nama panti atau yayasan wajib diisi.',
+      addressLabel: 'Alamat Lengkap Lembaga',
+      beneficiaryLabel: 'Penerima',
+      defaultBeneficiaryCount: '25',
+      primaryDocType: KycDocumentType.legalCertificate,
+      primaryDocTitle: 'Akta / SK Legalitas Yayasan',
+      idCardDocTitle: 'KTP Penanggung Jawab',
+    ),
+  };
+
+  final String sheetTitle;
+  final RecipientCategory defaultCategory;
+  final List<RecipientCategory> selectableCategories;
+  final String orgLabel;
+  final String orgEmptyError;
+  final String addressLabel;
+  final String beneficiaryLabel;
+  final String defaultBeneficiaryCount;
+  final KycDocumentType primaryDocType;
+  final String primaryDocTitle;
+  final String idCardDocTitle;
+}
+
+class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
   final _formKey = GlobalKey<FormState>();
   final _orgController = TextEditingController();
   final _addressController = TextEditingController();
   final _phoneController = TextEditingController();
-  final _beneficiaryController = TextEditingController(text: '25');
+  late final TextEditingController _beneficiaryController;
 
-  AppRole _requestedRole = AppRole.verifiedRecipient;
-  RecipientCategory _category = RecipientCategory.orphanage;
+  late final _KycRoleFormSpec _spec;
+  late RecipientCategory _category;
   KycDocument? _primaryDoc;
   KycDocument? _idCardDoc;
   bool _uploadingPrimary = false;
   bool _uploadingIdCard = false;
   bool _showDocError = false;
 
-  KycDocumentType get _primaryDocType =>
-      _category == RecipientCategory.distributionVolunteer
-      ? KycDocumentType.officialRecommendationLetter
-      : KycDocumentType.legalCertificate;
+  @override
+  void initState() {
+    super.initState();
+    _spec = _KycRoleFormSpec.forRole(widget.requestedRole);
+    _category = _spec.defaultCategory;
+    _beneficiaryController = TextEditingController(
+      text: _spec.defaultBeneficiaryCount,
+    );
+  }
 
   @override
   void dispose() {
@@ -63,41 +144,46 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
       }
     });
 
-    final type = isPrimary
-        ? _primaryDocType
-        : KycDocumentType.representativeIdCard;
-    final result = await ref
-        .read(kycDocumentServiceProvider)
-        .pickAndUpload(type: type, fromCamera: fromCamera);
-    if (!mounted) return;
+    try {
+      final type = isPrimary
+          ? _spec.primaryDocType
+          : KycDocumentType.representativeIdCard;
+      final result = await ref
+          .read(kycDocumentServiceProvider)
+          .pickAndUpload(type: type, fromCamera: fromCamera);
+      if (!mounted) return;
 
-    setState(() {
-      if (isPrimary) {
-        _uploadingPrimary = false;
-      } else {
-        _uploadingIdCard = false;
-      }
-    });
-
-    result.fold(
-      (failure) => ref.read(snackbarServiceProvider).showError(failure.message),
-      (uploaded) {
-        if (uploaded == null) return;
+      result.fold(
+        (failure) =>
+            ref.read(snackbarServiceProvider).showError(failure.message),
+        (uploaded) {
+          if (uploaded == null) return;
+          setState(() {
+            if (isPrimary) {
+              _primaryDoc = uploaded;
+            } else {
+              _idCardDoc = uploaded;
+            }
+            if (_primaryDoc != null && _idCardDoc != null) {
+              _showDocError = false;
+            }
+          });
+          ref
+              .read(snackbarServiceProvider)
+              .showSuccess('Dokumen ${uploaded.fileName} berhasil diunggah.');
+        },
+      );
+    } finally {
+      if (mounted) {
         setState(() {
           if (isPrimary) {
-            _primaryDoc = uploaded;
+            _uploadingPrimary = false;
           } else {
-            _idCardDoc = uploaded;
-          }
-          if (_primaryDoc != null && _idCardDoc != null) {
-            _showDocError = false;
+            _uploadingIdCard = false;
           }
         });
-        ref
-            .read(snackbarServiceProvider)
-            .showSuccess('Dokumen ${uploaded.fileName} berhasil diunggah.');
-      },
-    );
+      }
+    }
   }
 
   Future<void> _submit() async {
@@ -118,7 +204,7 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
 
     final input = SubmitKycInput(
       userId: userId,
-      requestedRole: _requestedRole,
+      requestedRole: widget.requestedRole,
       organizationName: _orgController.text.trim(),
       category: _category,
       address: _addressController.text.trim(),
@@ -132,7 +218,7 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
     final snack = ref.read(snackbarServiceProvider);
     if (ok) {
       snack.showSuccess('Pengajuan KYC berhasil dikirim untuk verifikasi.');
-      Navigator.of(context).pop();
+      context.safePop();
     } else {
       snack.showError(
         ref.read(kycNotifierProvider).failure?.message ??
@@ -150,7 +236,7 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
     final isBusy = isLoading || _uploadingPrimary || _uploadingIdCard;
 
     return AppBottomSheetScaffold(
-      title: 'Verifikasi Lembaga & Penerima Donasi',
+      title: _spec.sheetTitle,
       child: Form(
         key: _formKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
@@ -158,81 +244,31 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Peran yang Diajukan',
-              style: textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w700,
+            if (_spec.selectableCategories.isNotEmpty) ...[
+              Wrap(
+                spacing: AppSpacing.xs,
+                runSpacing: AppSpacing.xs,
+                children: [
+                  for (final c in _spec.selectableCategories)
+                    ChoiceChip(
+                      label: Text(AppFormatters.recipientCategoryLabel(c)),
+                      selected: _category == c,
+                      onSelected: isBusy
+                          ? null
+                          : (_) => setState(() => _category = c),
+                    ),
+                ],
               ),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Wrap(
-              spacing: AppSpacing.xs,
-              runSpacing: AppSpacing.xs,
-              children: [
-                for (final role in const [
-                  AppRole.verifiedRecipient,
-                  AppRole.donorPartner,
-                  AppRole.volunteer,
-                ])
-                  ChoiceChip(
-                    label: Text(AppFormatters.roleLabel(role)),
-                    selected: _requestedRole == role,
-                    onSelected: isBusy
-                        ? null
-                        : (_) => setState(() {
-                            _requestedRole = role;
-                            if (role == AppRole.volunteer) {
-                              _category =
-                                  RecipientCategory.distributionVolunteer;
-                            } else if (_category ==
-                                RecipientCategory.distributionVolunteer) {
-                              _category = RecipientCategory.orphanage;
-                            }
-                            if (_primaryDoc != null &&
-                                _primaryDoc!.type != _primaryDocType) {
-                              _primaryDoc = null;
-                            }
-                          }),
-                  ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Wrap(
-              spacing: AppSpacing.xs,
-              runSpacing: AppSpacing.xs,
-              children: [
-                for (final c in RecipientCategory.values)
-                  ChoiceChip(
-                    label: Text(AppFormatters.recipientCategoryLabel(c)),
-                    selected: _category == c,
-                    onSelected: isBusy
-                        ? null
-                        : (_) => setState(() {
-                            _category = c;
-                            if (c == RecipientCategory.distributionVolunteer) {
-                              _requestedRole = AppRole.volunteer;
-                            } else if (_requestedRole == AppRole.volunteer) {
-                              _requestedRole = AppRole.verifiedRecipient;
-                            }
-                            if (_primaryDoc != null &&
-                                _primaryDoc!.type != _primaryDocType) {
-                              _primaryDoc = null;
-                            }
-                          }),
-                  ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
+              const SizedBox(height: AppSpacing.md),
+            ],
             TextFormField(
               key: const Key('kyc_org_name_field'),
               controller: _orgController,
               enabled: !isBusy,
-              decoration: const InputDecoration(
-                labelText: 'Nama Panti / Yayasan / Komunitas',
-              ),
+              decoration: InputDecoration(labelText: _spec.orgLabel),
               validator: (v) {
                 final text = v?.trim() ?? '';
-                if (text.isEmpty) return 'Nama organisasi wajib diisi.';
+                if (text.isEmpty) return _spec.orgEmptyError;
                 if (text.length < 3) return 'Minimal 3 karakter.';
                 return null;
               },
@@ -242,7 +278,7 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
               key: const Key('kyc_address_field'),
               controller: _addressController,
               enabled: !isBusy,
-              decoration: const InputDecoration(labelText: 'Alamat Lengkap'),
+              decoration: InputDecoration(labelText: _spec.addressLabel),
               validator: (v) {
                 final text = v?.trim() ?? '';
                 if (text.isEmpty) return 'Alamat lengkap wajib diisi.';
@@ -264,28 +300,21 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
                       labelText: 'No. Telepon',
                       hintText: '081234567890',
                     ),
-                    validator: (v) {
-                      final digits = (v ?? '').replaceAll(
-                        RegExp(r'[\s\-\+]'),
-                        '',
-                      );
-                      if (!_phonePattern.hasMatch(digits)) {
-                        return 'Wajib 10–15 digit angka.';
-                      }
-                      return null;
-                    },
+                    validator: SubmitKycInput.validatePhone,
                   ),
                 ),
                 const SizedBox(width: AppSpacing.md),
                 SizedBox(
-                  width: 110,
+                  width: 120,
                   child: TextFormField(
                     key: const Key('kyc_beneficiary_field'),
                     controller: _beneficiaryController,
                     enabled: !isBusy,
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(labelText: 'Penerima'),
+                    decoration: InputDecoration(
+                      labelText: _spec.beneficiaryLabel,
+                    ),
                     validator: (v) {
                       final count = int.tryParse(v?.trim() ?? '') ?? 0;
                       if (count <= 0) return 'Min. 1';
@@ -307,9 +336,7 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
             const SizedBox(height: AppSpacing.sm),
             _DocumentUploadTile(
               key: const Key('kyc_upload_primary_doc'),
-              title: _category == RecipientCategory.distributionVolunteer
-                  ? 'Surat Keterangan RT/RW/Komunitas'
-                  : 'Akta / SK Legalitas Yayasan',
+              title: _spec.primaryDocTitle,
               document: _primaryDoc,
               isUploading: _uploadingPrimary,
               onPickGallery: isBusy
@@ -325,7 +352,7 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
             const SizedBox(height: AppSpacing.sm),
             _DocumentUploadTile(
               key: const Key('kyc_upload_id_card_doc'),
-              title: 'KTP Penanggung Jawab',
+              title: _spec.idCardDocTitle,
               document: _idCardDoc,
               isUploading: _uploadingIdCard,
               onPickGallery: isBusy
@@ -350,8 +377,8 @@ class _SubmitKycSheetState extends ConsumerState<SubmitKycSheet> {
             AuthSubmitButton(
               key: const Key('kyc_submit_button'),
               label: 'Kirim Pengajuan Verifikasi',
-              isLoading: isLoading,
-              onPressed: _submit,
+              isLoading: isBusy,
+              onPressed: isBusy ? null : _submit,
             ),
           ],
         ),

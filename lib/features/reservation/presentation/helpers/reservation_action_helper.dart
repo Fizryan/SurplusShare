@@ -39,6 +39,7 @@ Future<bool> bookOrClaimListing(
       );
       return true;
     }
+    if (!ref.context.mounted) return false;
     final err = ref.read(reservationNotifierProvider).failure;
     if (err != null) snack.showError(err.message);
     return false;
@@ -57,6 +58,7 @@ Future<bool> bookOrClaimListing(
     );
     return true;
   }
+  if (!ref.context.mounted) return false;
   final err = ref.read(reservationNotifierProvider).failure;
   if (err != null) snack.showError(err.message);
   return false;

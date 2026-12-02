@@ -4,64 +4,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/app/shell/app_shell.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
-import 'package:surplus_share/core/di/global_provider.dart';
 import 'package:surplus_share/core/permission/permission_provider.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
 import 'package:surplus_share/core/shared/widgets/app_empty_state.dart';
 import 'package:surplus_share/core/shared/widgets/app_error_banner.dart';
 import 'package:surplus_share/core/shared/widgets/app_surface_card.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
+import 'package:surplus_share/core/utils/extensions/scroll_controller_extensions.dart';
 import 'package:surplus_share/features/listing/domain/policy/listing_access_policy.dart';
 import 'package:surplus_share/features/listing/presentation/provider/listing_provider.dart';
 import 'package:surplus_share/features/listing/presentation/widgets/listing_card.dart';
-import 'package:surplus_share/features/location/domain/models/geo_point.dart';
 import 'package:surplus_share/features/location/domain/models/location_failure.dart';
 import 'package:surplus_share/features/location/domain/policy/radius_notification_policy.dart';
 import 'package:surplus_share/features/location/presentation/provider/location_provider.dart';
 import 'package:surplus_share/features/location/presentation/widgets/nearby_map_card.dart';
 import 'package:surplus_share/features/reservation/presentation/helpers/reservation_action_helper.dart';
-
-@immutable
-class _AreaPreset {
-  const new({
-    required this.id,
-    required this.name,
-    required this.subtitle,
-    required this.point,
-  });
-
-  final String id;
-  final String name;
-  final String subtitle;
-  final GeoPoint point;
-}
-
-const List<_AreaPreset> _areaPresets = [
-  _AreaPreset(
-    id: 'jakarta_pusat',
-    name: 'Jakarta Pusat',
-    subtitle: 'Thamrin, Menteng, Monas',
-    point: GeoPoint(latitude: -6.2088, longitude: 106.8456),
-  ),
-  _AreaPreset(
-    id: 'jakarta_selatan',
-    name: 'Jakarta Selatan',
-    subtitle: 'SCBD, Kemang, Blok M',
-    point: GeoPoint(latitude: -6.2297, longitude: 106.8095),
-  ),
-  _AreaPreset(
-    id: 'bandung',
-    name: 'Bandung',
-    subtitle: 'Dago, Braga, Riau',
-    point: GeoPoint(latitude: -6.9175, longitude: 107.6191),
-  ),
-  _AreaPreset(
-    id: 'surabaya',
-    name: 'Surabaya',
-    subtitle: 'Tunjungan, Gubeng',
-    point: GeoPoint(latitude: -7.2575, longitude: 112.7521),
-  ),
-];
 
 class ExploreScreen extends ConsumerStatefulWidget {
   const new({this.enableNetworkTiles = true, super.key});
@@ -82,19 +39,10 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     super.dispose();
   }
 
-  void _scrollToTop() {
-    if (!_scrollController.hasClients) return;
-    _scrollController.animateTo(
-      0,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     ref.listen<({int branchIndex, int count})>(tabReselectProvider, (_, next) {
-      if (next.branchIndex == 1) _scrollToTop();
+      if (next.branchIndex == 1) _scrollController.scrollToTop();
     });
 
     final theme = Theme.of(context);
@@ -123,6 +71,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     final effectiveRadiusKm = _draggingRadiusKm ?? radiusKm;
     final radiusLabel = '${effectiveRadiusKm.toStringAsFixed(1)} km';
 
+    final isLoadingListings = ref.watch(
+      listingNotifierProvider.select((s) => s.isLoading),
+    );
     return Scaffold(
       backgroundColor: colorScheme.surface,
       appBar: AppBar(
@@ -130,10 +81,13 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
         title: const Text('Sekitar Anda'),
         actions: [
           IconButton(
-            key: const Key('explore_pick_area_button'),
-            tooltip: 'Pilih Area Manual',
-            onPressed: () => _showAreaPickerSheet(context),
-            icon: const Icon(Icons.location_city_outlined),
+            key: const Key('explore_refresh_button'),
+            tooltip: 'Muat ulang sekitar',
+            onPressed: isLoadingListings
+                ? null
+                : () =>
+                      ref.read(listingNotifierProvider.notifier).loadListings(),
+            icon: const Icon(Icons.refresh_rounded),
           ),
           IconButton(
             key: const Key('explore_notifications_button'),
@@ -164,12 +118,8 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
           constraints: const BoxConstraints(maxWidth: 960),
           child: RefreshIndicator(
             key: const Key('explore_refresh_indicator'),
-            onRefresh: () async {
-              await ref.read(listingNotifierProvider.notifier).loadListings();
-              if (currentLocation != null && !isLocating) {
-                await locNotifier.refreshLocation();
-              }
-            },
+            onRefresh: () =>
+                ref.read(listingNotifierProvider.notifier).loadListings(),
             child: CustomScrollView(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
@@ -202,7 +152,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                         if (currentLocation != null) ...[
                           NearbyMapCard(
                             userLocation: currentLocation,
-                            radiusKm: radiusKm,
+                            radiusKm: effectiveRadiusKm,
                             nearbyListings: nearby,
                             enableNetworkTiles: widget.enableNetworkTiles,
                           ),
@@ -221,9 +171,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                                     const SizedBox(width: AppSpacing.md),
                                     Expanded(
                                       child: Text(
-                                        'Aktifkan GPS atau pilih area manual '
-                                        'untuk melihat peta dan stok surplus '
-                                        'dalam radius 1–3 km.',
+                                        'Aktifkan GPS untuk melihat peta dan '
+                                        'stok surplus terdekat dalam radius '
+                                        '1–3 km.',
                                         style: textTheme.bodySmall?.copyWith(
                                           color: colorScheme.onSurfaceVariant,
                                         ),
@@ -232,35 +182,21 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                                   ],
                                 ),
                                 const SizedBox(height: AppSpacing.md),
-                                Wrap(
-                                  spacing: AppSpacing.sm,
-                                  runSpacing: AppSpacing.sm,
-                                  alignment: WrapAlignment.end,
-                                  children: [
-                                    OutlinedButton.icon(
-                                      key: const Key('explore_pick_area_cta'),
-                                      onPressed: () =>
-                                          _showAreaPickerSheet(context),
-                                      icon: const Icon(
-                                        Icons.location_city_outlined,
-                                        size: 18,
-                                      ),
-                                      label: const Text('Pilih Area'),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: FilledButton.icon(
+                                    onPressed: isLocating
+                                        ? null
+                                        : locNotifier.refreshLocation,
+                                    style: FilledButton.styleFrom(
+                                      minimumSize: const Size(0, 40),
                                     ),
-                                    FilledButton.icon(
-                                      onPressed: isLocating
-                                          ? null
-                                          : locNotifier.refreshLocation,
-                                      style: FilledButton.styleFrom(
-                                        minimumSize: const Size(0, 40),
-                                      ),
-                                      icon: const Icon(
-                                        Icons.my_location_rounded,
-                                        size: 18,
-                                      ),
-                                      label: const Text('Cari GPS'),
+                                    icon: const Icon(
+                                      Icons.my_location_rounded,
+                                      size: 18,
                                     ),
-                                  ],
+                                    label: const Text('Cari GPS'),
+                                  ),
                                 ),
                               ],
                             ),
@@ -333,15 +269,14 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                         icon: Icons.explore_outlined,
                         title: 'Belum Ada Toko di Radius Ini',
                         subtitle:
-                            'Perbesar radius hingga 3 km, perbarui GPS, atau '
-                            'pilih area lain.',
+                            'Perbesar radius hingga 3 km atau perbarui GPS '
+                            'untuk mendeteksi toko surplus di sekitar Anda.',
                         action: OutlinedButton.icon(
-                          onPressed: () => _showAreaPickerSheet(context),
-                          icon: const Icon(
-                            Icons.location_city_outlined,
-                            size: 18,
-                          ),
-                          label: const Text('Pilih Area'),
+                          onPressed: isLocating
+                              ? null
+                              : locNotifier.refreshLocation,
+                          icon: const Icon(Icons.my_location_rounded, size: 18),
+                          label: const Text('Perbarui GPS'),
                         ),
                       ),
                     ),
@@ -381,58 +316,6 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                   ),
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _showAreaPickerSheet(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final current = ref.read(locationNotifierProvider).currentLocation;
-
-    unawaited(
-      showAppBottomSheet<void>(
-        context: context,
-        builder: (sheetContext) => AppBottomSheetScaffold(
-          title: 'Pilih Area Pencarian',
-          subtitle: 'Gunakan area ini saat GPS belum tersedia atau indoor.',
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final preset in _areaPresets)
-                ListTile(
-                  key: Key('area_preset_${preset.id}'),
-                  contentPadding: EdgeInsets.zero,
-                  leading: CircleAvatar(
-                    backgroundColor: current == preset.point
-                        ? colorScheme.primaryContainer
-                        : colorScheme.surfaceContainerHigh,
-                    foregroundColor: current == preset.point
-                        ? colorScheme.onPrimaryContainer
-                        : colorScheme.onSurfaceVariant,
-                    child: const Icon(Icons.location_on_outlined, size: 20),
-                  ),
-                  title: Text(preset.name),
-                  subtitle: Text(preset.subtitle),
-                  trailing: current == preset.point
-                      ? Icon(Icons.check_rounded, color: colorScheme.primary)
-                      : null,
-                  onTap: () async {
-                    await ref
-                        .read(locationNotifierProvider.notifier)
-                        .setManualLocation(preset.point);
-                    if (sheetContext.mounted) {
-                      Navigator.of(sheetContext).pop();
-                    }
-                    if (!context.mounted) return;
-                    ref
-                        .read(snackbarServiceProvider)
-                        .showInfo('Lokasi diatur ke ${preset.name}.');
-                  },
-                ),
-            ],
           ),
         ),
       ),

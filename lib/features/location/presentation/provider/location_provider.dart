@@ -85,6 +85,7 @@ final locationServiceProvider = Provider<LocationService>((ref) {
 
 final pushNotificationDispatcherProvider = Provider<PushNotificationDispatcher>(
   (ref) {
+    ref.watch(currentUserIdProvider);
     final dispatcher = InMemoryPushNotificationDispatcher();
     ref.onDispose(dispatcher.dispose);
     return dispatcher;
@@ -128,6 +129,7 @@ final Provider<List<NearbyListing>> nearbyListingsProvider =
 
 class LocationNotifier extends Notifier<LocationState> {
   static const Duration _locationCacheTtl = Duration(minutes: 30);
+  final Set<String> _togglingPartnerIds = <String>{};
 
   @override
   LocationState build() {
@@ -136,7 +138,7 @@ class LocationNotifier extends Notifier<LocationState> {
     final userId = ref.watch(currentUserIdProvider);
     final cache = ref.read(cacheStoreProvider);
     return LocationState(
-      currentLocation: _readCachedLocation(cache),
+      currentLocation: _readCachedLocation(cache, userId),
       radiusKm: _readCachedRadius(cache, userId),
       favoritePartnerIds: _readCachedFavorites(cache, userId),
     );
@@ -155,40 +157,22 @@ class LocationNotifier extends Notifier<LocationState> {
         return false;
       },
       (point) async {
-        await ref
-            .read(cacheStoreProvider)
-            .writeJson(
-              CacheKeys.lastLocation,
-              point.toJson(),
-              ttl: _locationCacheTtl,
-            );
+        final userId = ref.read(currentUserIdProvider);
+        if (userId != null) {
+          await ref
+              .read(cacheStoreProvider)
+              .writeJson(
+                CacheKeys.lastLocationFor(userId),
+                point.toJson(),
+                ttl: _locationCacheTtl,
+              );
+        }
         if (!ref.mounted) return true;
         state = state.copyWith(isLocating: false, currentLocation: point);
         _syncLastKnownLocation(point);
         return true;
       },
     );
-  }
-
-  /// Sets a user-selected manual area coordinate (fallback when GPS times out
-  /// indoors or on emulators) and persists it to [CacheStore].
-  Future<bool> setManualLocation(GeoPoint point) async {
-    if (!point.isValid) return false;
-    await ref
-        .read(cacheStoreProvider)
-        .writeJson(
-          CacheKeys.lastLocation,
-          point.toJson(),
-          ttl: _locationCacheTtl,
-        );
-    if (!ref.mounted) return true;
-    state = state.copyWith(
-      isLocating: false,
-      currentLocation: point,
-      clearFailure: true,
-    );
-    _syncLastKnownLocation(point);
-    return true;
   }
 
   void _syncLastKnownLocation(GeoPoint point) {
@@ -224,39 +208,52 @@ class LocationNotifier extends Notifier<LocationState> {
   /// syncs with `POST/DELETE /favorites` in non-demo mode (rolling back on
   /// remote error).
   Future<void> toggleFavoritePartner(String partnerId) async {
-    final previous = state.favoritePartnerIds;
-    final next = Set<String>.of(previous);
-    final added = next.add(partnerId);
-    if (!added) {
-      next.remove(partnerId);
-    }
-    final immutable = Set<String>.unmodifiable(next);
-    state = state.copyWith(favoritePartnerIds: immutable, clearFailure: true);
-    final userId = ref.read(currentUserIdProvider);
-    if (userId != null) {
-      await ref.read(cacheStoreProvider).writeJson(
-        CacheKeys.favoritePartnersFor(userId),
-        {'partner_ids': immutable.toList(growable: false)},
-      );
-    }
-    if (!ref.read(apiConfigProvider).isDemoMode && ref.mounted) {
-      final repo = ref.read(favoriteRepositoryProvider);
-      final result = added
-          ? await repo.addFavorite(partnerId)
-          : await repo.removeFavorite(partnerId);
-      if (!ref.mounted) return;
-      await result.fold<Future<void>>((err) async {
-        state = state.copyWith(
-          favoritePartnerIds: previous,
-          failure: LocationUnknownFailure(err),
+    if (!_togglingPartnerIds.add(partnerId)) return;
+    try {
+      final previous = state.favoritePartnerIds;
+      final next = Set<String>.of(previous);
+      final added = next.add(partnerId);
+      if (!added) {
+        next.remove(partnerId);
+      }
+      final immutable = Set<String>.unmodifiable(next);
+      state = state.copyWith(favoritePartnerIds: immutable, clearFailure: true);
+      final userId = ref.read(currentUserIdProvider);
+      if (userId != null) {
+        await ref.read(cacheStoreProvider).writeJson(
+          CacheKeys.favoritePartnersFor(userId),
+          {'partner_ids': immutable.toList(growable: false)},
         );
-        if (userId != null) {
-          await ref.read(cacheStoreProvider).writeJson(
-            CacheKeys.favoritePartnersFor(userId),
-            {'partner_ids': previous.toList(growable: false)},
+      }
+      if (!ref.mounted) return;
+      if (!ref.read(apiConfigProvider).isDemoMode) {
+        final repo = ref.read(favoriteRepositoryProvider);
+        final result = added
+            ? await repo.addFavorite(partnerId)
+            : await repo.removeFavorite(partnerId);
+        if (!ref.mounted) return;
+        await result.fold<Future<void>>((err) async {
+          final rolledBack = Set<String>.of(state.favoritePartnerIds);
+          if (added) {
+            rolledBack.remove(partnerId);
+          } else {
+            rolledBack.add(partnerId);
+          }
+          final rolledBackImmutable = Set<String>.unmodifiable(rolledBack);
+          state = state.copyWith(
+            favoritePartnerIds: rolledBackImmutable,
+            failure: LocationUnknownFailure(err),
           );
-        }
-      }, (_) async {});
+          if (userId != null) {
+            await ref.read(cacheStoreProvider).writeJson(
+              CacheKeys.favoritePartnersFor(userId),
+              {'partner_ids': rolledBackImmutable.toList(growable: false)},
+            );
+          }
+        }, (_) async {});
+      }
+    } finally {
+      _togglingPartnerIds.remove(partnerId);
     }
   }
 
@@ -314,13 +311,17 @@ class LocationNotifier extends Notifier<LocationState> {
     return event;
   }
 
-  GeoPoint? _readCachedLocation(CacheStore cache) {
-    final map = cache.readJson(CacheKeys.lastLocation, allowStale: true);
+  GeoPoint? _readCachedLocation(CacheStore cache, String? userId) {
+    if (userId == null) return null;
+    final map = cache.readJson(
+      CacheKeys.lastLocationFor(userId),
+      allowStale: true,
+    );
     if (map == null) return null;
     try {
       final point = GeoPoint.fromJson(map);
       return point.isValid ? point : null;
-    } on FormatException {
+    } on Object {
       return null;
     }
   }

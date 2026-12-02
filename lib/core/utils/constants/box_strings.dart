@@ -5,14 +5,13 @@ abstract final class HiveBoxes {
 
 abstract final class HiveKeys {
   static const themeMode = 'themeMode';
-  static const themeColor = 'themeColor';
 }
 
 abstract final class CacheKeys {
-  static const lastLocation = 'cache_last_location';
-  static const listingsSnapshot = 'cache_listings_snapshot';
-
   // User-scoped keys prevent cross-account cache leakage.
+  static String lastLocationFor(String userId) => 'cache_last_location_$userId';
+  static String listingsSnapshotFor(String userId) =>
+      'cache_listings_snapshot_$userId';
   static String favoritePartnersFor(String userId) =>
       'cache_favorite_partners_$userId';
   static String notificationRadiusFor(String userId) =>
@@ -27,4 +26,6 @@ abstract final class CacheKeys {
       'cache_listing_templates_$userId';
   static String displayNameOverrideFor(String userId) =>
       'cache_display_name_$userId';
+  static String halalCertificateFor(String userId) =>
+      'cache_halal_certificate_$userId';
 }

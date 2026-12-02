@@ -342,9 +342,9 @@ void main() {
         (_) => fail('Expected InvalidPinFailure'),
       );
 
-      when(() => dio.get<dynamic>(ApiEndpoints.myReceipts)).thenAnswer(
+      when(() => dio.get<dynamic>(ApiEndpoints.partnerReceipts)).thenAnswer(
         (_) async => Response<Map<String, dynamic>>(
-          requestOptions: RequestOptions(path: ApiEndpoints.myReceipts),
+          requestOptions: RequestOptions(path: ApiEndpoints.partnerReceipts),
           statusCode: 200,
           data: {
             'items': [
@@ -366,7 +366,7 @@ void main() {
           },
         ),
       );
-      final receipts = await repo.getMyReceipts();
+      final receipts = await repo.getPartnerReceipts();
       expect(receipts.isRight(), isTrue);
       final receipt = receipts.getOrElse((_) => []).first;
       expect(receipt.receiptId, 'rcp-1');

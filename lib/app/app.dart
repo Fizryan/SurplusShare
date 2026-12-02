@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,8 +23,10 @@ class MainApp extends ConsumerStatefulWidget {
 class _MainAppState extends ConsumerState<MainApp> {
   static bool _checkedAppUpdateThisLaunch = false;
 
+  final _backButtonDispatcher = _UpdateAwareBackButtonDispatcher();
   ThemeData? _lightTheme;
   ThemeData? _darkTheme;
+  AppReleaseInfo? _pendingUpdate;
 
   @override
   void initState() {
@@ -44,16 +47,21 @@ class _MainAppState extends ConsumerState<MainApp> {
   Future<void> _checkForAppUpdate() async {
     if (_checkedAppUpdateThisLaunch ||
         kIsWeb ||
-        kDebugMode ||
-        defaultTargetPlatform != TargetPlatform.android) {
+        defaultTargetPlatform != TargetPlatform.android ||
+        Platform.environment.containsKey('FLUTTER_TEST')) {
       return;
     }
     _checkedAppUpdateThisLaunch = true;
     final release = await ref.read(appUpdateServiceProvider).checkForUpdate();
     if (!mounted || release == null) return;
-    final navContext = rootNavigatorKey.currentContext;
-    if (navContext == null || !navContext.mounted) return;
-    await AppUpdateDialog.show(navContext, release);
+    _backButtonDispatcher.blockBack = kDebugMode;
+    setState(() => _pendingUpdate = release);
+  }
+
+  void _dismissOptionalUpdate() {
+    if (kDebugMode) return;
+    _backButtonDispatcher.blockBack = false;
+    setState(() => _pendingUpdate = null);
   }
 
   @override
@@ -74,15 +82,50 @@ class _MainAppState extends ConsumerState<MainApp> {
     );
     final snackbarService = ref.watch(snackbarServiceProvider);
     final router = ref.watch(appRouterProvider);
+    final pendingUpdate = _pendingUpdate;
+    final isMandatoryUpdate = kDebugMode && pendingUpdate != null;
+    _backButtonDispatcher.blockBack = isMandatoryUpdate;
 
     return MaterialApp.router(
       title: 'Surplus Share',
       debugShowCheckedModeBanner: false,
-      routerConfig: router,
+      routeInformationProvider: router.routeInformationProvider,
+      routeInformationParser: router.routeInformationParser,
+      routerDelegate: router.routerDelegate,
+      backButtonDispatcher: _backButtonDispatcher,
       scaffoldMessengerKey: snackbarService.scaffoldKey,
       themeMode: themeMode,
       theme: _lightTheme,
       darkTheme: _darkTheme,
+      builder: (context, child) {
+        final content = child ?? const SizedBox.shrink();
+        if (pendingUpdate == null) return content;
+        return Stack(
+          children: [
+            content,
+            const ModalBarrier(dismissible: false, color: Colors.black54),
+            Center(
+              child: AppUpdateDialog(
+                release: pendingUpdate,
+                mandatory: isMandatoryUpdate,
+                onDismiss: isMandatoryUpdate ? null : _dismissOptionalUpdate,
+              ),
+            ),
+          ],
+        );
+      },
     );
+  }
+}
+
+/// Intercepts Android system back button / predictive back gestures while a
+/// mandatory debug update overlay is active above the router.
+final class _UpdateAwareBackButtonDispatcher extends RootBackButtonDispatcher {
+  bool blockBack = false;
+
+  @override
+  Future<bool> didPopRoute() {
+    if (blockBack) return SynchronousFuture<bool>(true);
+    return super.didPopRoute();
   }
 }

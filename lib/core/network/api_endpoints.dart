@@ -2,14 +2,16 @@ abstract final class ApiEndpoints {
   static const googleAuth = '/auth/google';
   static const logout = '/auth/logout';
   static const me = '/me';
-  static const updateProfile = '/me';
+  static const halalCertificate = '/me/halal-certificate';
 
   static const listings = '/listings';
-  static const myListings = '/listings/mine';
   static const presignListingImage = '/listings/images/presign';
   static String listingById(String id) => '/listings/$id';
   static String convertListingToDonation(String id) => '/listings/$id/convert';
   static String closeListing(String id) => '/listings/$id/close';
+
+  static const listingTemplates = '/listing-templates';
+  static String listingTemplateById(String id) => '/listing-templates/$id';
 
   static const myPinnedLocation = '/me/location';
   static const partnerLocations = '/partners/locations';
@@ -41,9 +43,18 @@ abstract final class ApiEndpoints {
   static String validateReservationPin(String id) =>
       '/reservations/$id/validate';
   static String unlockReservationPin(String id) => '/reservations/$id/unlock';
+  static String reservationReview(String id) => '/reservations/$id/review';
+  static String distributionReview(String id) => '/distributions/$id/review';
+  static String listingReviews(String id) => '/listings/$id/reviews';
+  static const myReviews = '/reviews';
+  static const partnerReviews = '/reviews/partner';
+  static String partnerRating(String id) => '/partners/$id/rating';
 
-  static const myReceipts = '/receipts';
   static const partnerReceipts = '/receipts/partner';
+
+  static const leaderboardVolunteers = '/leaderboards/volunteers';
+  static const leaderboardPartners = '/leaderboards/partners';
+  static const leaderboardConsumers = '/leaderboards/consumers';
 
   static const favorites = '/favorites';
   static String favoriteByPartnerId(String partnerId) =>
@@ -52,11 +63,10 @@ abstract final class ApiEndpoints {
   static const notificationDevices = '/me/notification-devices';
   static String notificationDeviceById(String id) =>
       '/me/notification-devices/$id';
-  static const notificationPreference = '/me/notification-preference';
   static const lastKnownLocation = '/me/last-known-location';
 
   static const csrReport = '/csr/report';
-  static const csrReportExport = '/csr/report/export';
 
-  static const auditLog = '/audit';
+  static const users = '/admin/users';
+  static String userRole(String id) => '/admin/users/$id/role';
 }

@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_enum.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
-import 'package:surplus_share/core/shared/widgets/app_surface_card.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
 import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
@@ -23,7 +25,6 @@ import 'package:surplus_share/features/listing/presentation/provider/listing_pro
 import 'package:surplus_share/features/listing/presentation/widgets/listing_photo_view.dart';
 import 'package:surplus_share/features/location/domain/models/pinned_location.dart';
 import 'package:surplus_share/features/location/presentation/provider/pinned_location_provider.dart';
-import 'package:surplus_share/features/location/presentation/widgets/pinned_location_picker_sheet.dart';
 import 'package:uuid/uuid.dart';
 
 class CreateListingSheet extends ConsumerStatefulWidget {
@@ -49,11 +50,15 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
   HalalStatus _halalStatus = HalalStatus.halalCertified;
   FoodCategory _category = FoodCategory.readyToEat;
   final Set<FoodAllergen> _allergens = {};
-  int _pickupDurationHours = 2;
-  final int _safeHoursAfterPickup = 4;
+  int _pickupDurationMinutes = 120;
+  int _safeHoursAfterPickup = 4;
+  bool _allocateToVolunteer = false;
   bool _hygieneConfirmed = true;
   bool _showHygieneError = false;
+  bool _showPhotoError = false;
+  bool _showHalalCertError = false;
   bool _isUploadingPhoto = false;
+  bool _isSubmitting = false;
   String? _imageUrl;
   String? _imageKey;
   String? _selectedRecipientId;
@@ -85,12 +90,18 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
         _halalStatus = safety.halalStatus;
         _category = safety.category;
         _allergens.addAll(safety.allergens);
+        final safeDiff = safety.safeUntil
+            .difference(existing.pickupWindow.end)
+            .inHours;
+        if (safeDiff >= 1 && safeDiff <= 12) {
+          _safeHoursAfterPickup = safeDiff;
+        }
       }
-      final durationHours = existing.pickupWindow.end
+      final durationMinutes = existing.pickupWindow.end
           .difference(existing.pickupWindow.start)
-          .inHours
-          .clamp(1, 12);
-      _pickupDurationHours = durationHours;
+          .inMinutes
+          .clamp(15, 24 * 60);
+      _pickupDurationMinutes = durationMinutes;
     }
     unawaited(
       Future.microtask(() async {
@@ -117,11 +128,21 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
     super.dispose();
   }
 
+  Future<void> _openAccountSetup() async {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      await context.push(RouteEnum.accountSetup.path);
+      if (mounted) {
+        setState(() => _showHalalCertError = false);
+      }
+    }
+  }
+
   String? _validateOriginalPrice(String? raw) {
     if (_channel == ListingChannel.donation) return null;
     final price = int.tryParse(raw?.trim() ?? '');
-    if (price == null || price < 1000) {
-      return 'Min. Rp 1.000';
+    if (price == null || price <= CreateListingInput.minDiscountedPrice) {
+      return 'Harus > Rp 2.000';
     }
     if (price > 10000000) {
       return 'Maks. Rp 10 jt';
@@ -132,25 +153,32 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
   String? _validateDiscountPrice(String? raw) {
     if (_channel != ListingChannel.discount) return null;
     final disc = int.tryParse(raw?.trim() ?? '');
-    if (disc == null || disc <= 0) {
-      return 'Harus > 0';
+    if (disc == null || disc < CreateListingInput.minDiscountedPrice) {
+      return 'Min. Rp 2.000';
     }
     final orig = int.tryParse(_origPriceController.text.trim()) ?? 0;
     if (orig > 0 && disc >= orig) {
       return 'Harus < harga asli';
     }
     if (orig > 0) {
-      final ratio = (orig - disc) / orig;
-      if (ratio < 0.10 || ratio > 0.90) {
-        return 'Diskon wajib 10%–90%';
+      final pct = SurplusListing.calculateDiscountPercent(
+        originalPrice: orig,
+        discountedPrice: disc,
+      );
+      if (pct < CreateListingInput.minDiscountPercent ||
+          pct > CreateListingInput.maxDiscountPercent) {
+        return 'Diskon wajib '
+            '${CreateListingInput.minDiscountPercent}%–'
+            '${CreateListingInput.maxDiscountPercent}%';
       }
     }
     return null;
   }
 
   String? _validateVolunteerPortions(String? raw) {
+    if (!_allocateToVolunteer) return null;
     final v = int.tryParse(raw?.trim() ?? '');
-    if (v == null || v < 0) return 'Min. 0';
+    if (v == null || v <= 0) return 'Min. 1';
     final total = int.tryParse(_qtyController.text.trim()) ?? 0;
     if (total > 0 && v > total) {
       return 'Maks. $total porsi';
@@ -167,24 +195,31 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
   }
 
   Future<void> _pickPhoto({required bool fromCamera}) async {
-    if (_isUploadingPhoto) return;
+    if (_isUploadingPhoto || _isSubmitting) return;
     setState(() => _isUploadingPhoto = true);
-    final result = await ref
-        .read(listingPhotoServiceProvider)
-        .pickAndUpload(fromCamera: fromCamera);
-    if (!mounted) return;
-    setState(() => _isUploadingPhoto = false);
-    result.fold(
-      (failure) => ref.read(snackbarServiceProvider).showError(failure.message),
-      (uploaded) {
-        if (uploaded != null) {
-          setState(() {
-            _imageUrl = uploaded.previewPathOrUrl;
-            _imageKey = uploaded.imageKey;
-          });
-        }
-      },
-    );
+    try {
+      final result = await ref
+          .read(listingPhotoServiceProvider)
+          .pickAndUpload(fromCamera: fromCamera);
+      if (!mounted) return;
+      result.fold(
+        (failure) =>
+            ref.read(snackbarServiceProvider).showError(failure.message),
+        (uploaded) {
+          if (uploaded != null) {
+            setState(() {
+              _imageUrl = uploaded.previewPathOrUrl;
+              _imageKey = uploaded.imageKey;
+              _showPhotoError = false;
+            });
+          }
+        },
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isUploadingPhoto = false);
+      }
+    }
   }
 
   void _applyTemplate(ListingTemplate tpl) {
@@ -200,11 +235,15 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
         _discPriceController.text = '${tpl.discountedPrice}';
       }
       _qtyController.text = '${tpl.defaultQuantity}';
-      _pickupDurationHours = tpl.pickupDurationHours.clamp(1, 12);
+      _pickupDurationMinutes = (tpl.pickupDurationHours.clamp(1, 24)) * 60;
       _halalStatus = tpl.halalStatus;
       _category = tpl.category;
       _allergens.clear();
       _imageUrl = tpl.imageUrl;
+      _imageKey = tpl.imageKey;
+      if (tpl.imageUrl != null && tpl.imageUrl!.trim().isNotEmpty) {
+        _showPhotoError = false;
+      }
     });
   }
 
@@ -230,23 +269,50 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
           ? 0
           : (int.tryParse(_discPriceController.text.trim()) ?? 0),
       defaultQuantity: int.tryParse(_qtyController.text.trim()) ?? 5,
-      pickupDurationHours: _pickupDurationHours,
+      pickupDurationHours: (_pickupDurationMinutes / 60).ceil().clamp(1, 24),
       halalStatus: _halalStatus,
       category: _category,
       imageUrl: _imageUrl,
+      imageKey: _imageKey,
     );
-    await ref.read(listingTemplatesProvider.notifier).saveTemplate(tpl);
+    final error = await ref
+        .read(listingTemplatesProvider.notifier)
+        .saveTemplate(tpl);
     if (!mounted) return;
-    ref
-        .read(snackbarServiceProvider)
-        .showSuccess('Template "$title" tersimpan untuk unggah cepat!');
+    final snack = ref.read(snackbarServiceProvider);
+    if (error != null) {
+      snack.showError(error);
+    } else {
+      snack.showSuccess('Template "$title" tersimpan untuk unggah cepat!');
+    }
+  }
+
+  ({DateTime start, DateTime end}) _resolvePickupWindow(DateTime nowUtc) {
+    if (_isEditMode) {
+      final existingStart = widget.existingListing!.pickupWindow.start.toUtc();
+      final candidateEnd = existingStart.add(
+        Duration(minutes: _pickupDurationMinutes),
+      );
+      if (candidateEnd.isAfter(nowUtc)) {
+        return (start: existingStart, end: candidateEnd);
+      }
+    }
+    final start = nowUtc.add(const Duration(minutes: 15));
+    return (
+      start: start,
+      end: start.add(Duration(minutes: _pickupDurationMinutes)),
+    );
   }
 
   void _applyDiscountPreset(int percentOff) {
     final orig = int.tryParse(_origPriceController.text.trim()) ?? 0;
-    if (orig < 1000) return;
+    if (orig <= CreateListingInput.minDiscountedPrice) return;
     final raw = orig * (100 - percentOff) / 100;
-    final rounded = ((raw / 500).round() * 500).clamp(500, orig - 100);
+    final maxDisc = orig - 100;
+    final minDisc = maxDisc >= CreateListingInput.minDiscountedPrice
+        ? CreateListingInput.minDiscountedPrice
+        : 500;
+    final rounded = ((raw / 500).round() * 500).clamp(minDisc, maxDisc);
     setState(() {
       _discPriceController.text = '$rounded';
     });
@@ -258,17 +324,97 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
     final disc = int.tryParse(_discPriceController.text.trim()) ?? 0;
     if (orig <= 0 || disc <= 0 || disc >= orig) return null;
     final savings = orig - disc;
-    final pct = ((savings / orig) * 100).round();
+    final pct = SurplusListing.calculateDiscountPercent(
+      originalPrice: orig,
+      discountedPrice: disc,
+    );
     return 'Diskon $pct% • Hemat ${AppFormatters.formatRupiah(savings)}/porsi';
   }
 
+  String _formatDurationLabel(int totalMinutes) {
+    final hours = totalMinutes ~/ 60;
+    final mins = totalMinutes % 60;
+    if (hours > 0 && mins > 0) return '$hours jam $mins mnt';
+    if (hours > 0) return '$hours jam';
+    return '$mins mnt';
+  }
+
+  String? _validateQuantity(String? value) {
+    final qty = int.tryParse(value?.trim() ?? '') ?? 0;
+    if (qty <= 0) return 'Min. 1';
+    if (qty > 500) return 'Maks. 500';
+    return null;
+  }
+
+  String? _resolveHalalCertificateCode(String? storeCertCode) {
+    final existingCode = widget
+        .existingListing
+        ?.foodSafety
+        ?.halalCertificateCode
+        ?.trim();
+    if (_isEditMode && existingCode != null && existingCode.isNotEmpty) {
+      return existingCode;
+    }
+    return storeCertCode ?? existingCode;
+  }
+
+  Future<void> _pickCustomEndTime() async {
+    final nowUtc = ref.read(clockProvider)().toUtc();
+    final anchorUtc = _isEditMode
+        ? widget.existingListing!.pickupWindow.start.toUtc()
+        : nowUtc.add(const Duration(minutes: 15));
+    final startWib = AppFormatters.toWib(anchorUtc);
+    final currentEndWib = startWib.add(
+      Duration(minutes: _pickupDurationMinutes),
+    );
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: currentEndWib.hour,
+        minute: currentEndWib.minute,
+      ),
+      helpText: 'Pilih Waktu Berakhir Stok (WIB)',
+    );
+    if (picked == null || !mounted) return;
+    var candidate = DateTime.utc(
+      startWib.year,
+      startWib.month,
+      startWib.day,
+      picked.hour,
+      picked.minute,
+    );
+    if (!candidate.isAfter(startWib)) {
+      candidate = candidate.add(const Duration(days: 1));
+    }
+    final diffMinutes = candidate
+        .difference(startWib)
+        .inMinutes
+        .clamp(15, 24 * 60);
+    setState(() => _pickupDurationMinutes = diffMinutes);
+  }
+
   Future<void> _submit() async {
+    if (_isSubmitting || _isUploadingPhoto) return;
     final validForm = _formKey.currentState?.validate() ?? false;
+    final hasPhoto = _imageUrl != null && _imageUrl!.trim().isNotEmpty;
+    final storeHalalCode = _resolveHalalCertificateCode(
+      ref.read(partnerHalalCertificateProvider),
+    );
+    final missingHalalCert =
+        _halalStatus == HalalStatus.halalCertified &&
+        (storeHalalCode == null || storeHalalCode.isEmpty);
+    if (!hasPhoto) {
+      setState(() => _showPhotoError = true);
+    }
+    if (missingHalalCert) {
+      setState(() => _showHalalCertError = true);
+    }
     if (!_hygieneConfirmed) {
       setState(() => _showHygieneError = true);
+    }
+    if (!hasPhoto || missingHalalCert || !_hygieneConfirmed || !validForm) {
       return;
     }
-    if (!validForm) return;
 
     final snack = ref.read(snackbarServiceProvider);
     final claims = ref.read(currentClaimsProvider);
@@ -280,19 +426,19 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
 
     final pinnedState = ref.read(pinnedLocationNotifierProvider);
     final storeLocation = pinnedState.myLocation;
-    if (storeLocation == null) {
+    if (!_isEditMode && storeLocation == null) {
       snack.showError(
-        'Titik lokasi toko tetap wajib diatur terlebih dahulu sebelum '
-        'mengunggah stok.',
+        'Titik lokasi toko wajib diatur terlebih dahulu di Pengaturan Awal.',
       );
       return;
     }
 
     final qty = int.tryParse(_qtyController.text.trim()) ?? 0;
-    final volunteerPortions =
-        int.tryParse(_volunteerPortionsController.text.trim()) ?? 0;
+    final volunteerPortions = _allocateToVolunteer
+        ? (int.tryParse(_volunteerPortionsController.text.trim()) ?? 0)
+        : 0;
     final recipient = _resolveRecipient(pinnedState.verifiedRecipients);
-    if (volunteerPortions > 0 && recipient == null) {
+    if (!_isEditMode && volunteerPortions > 0 && recipient == null) {
       snack.showError(
         'Pilih panti / penerima terverifikasi tujuan untuk porsi relawan.',
       );
@@ -300,24 +446,9 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
     }
 
     final now = ref.read(clockProvider)().toUtc();
-    DateTime pickupStart;
-    DateTime pickupEnd;
-    if (_isEditMode) {
-      final existingStart = widget.existingListing!.pickupWindow.start.toUtc();
-      final candidateEnd = existingStart.add(
-        Duration(hours: _pickupDurationHours),
-      );
-      if (candidateEnd.isAfter(now)) {
-        pickupStart = existingStart;
-        pickupEnd = candidateEnd;
-      } else {
-        pickupStart = now.add(const Duration(minutes: 15));
-        pickupEnd = pickupStart.add(Duration(hours: _pickupDurationHours));
-      }
-    } else {
-      pickupStart = now.add(const Duration(minutes: 15));
-      pickupEnd = pickupStart.add(Duration(hours: _pickupDurationHours));
-    }
+    final window = _resolvePickupWindow(now);
+    final pickupStart = window.start;
+    final pickupEnd = window.end;
     final origPrice = _channel == ListingChannel.donation
         ? 0
         : (int.tryParse(_origPriceController.text.trim()) ?? 0);
@@ -327,116 +458,138 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
 
     final safety = FoodSafetyDeclaration(
       halalStatus: _halalStatus,
+      halalCertificateCode: _halalStatus == HalalStatus.halalCertified
+          ? storeHalalCode
+          : null,
       category: _category,
       allergens: Set<FoodAllergen>.unmodifiable(_allergens),
       safeUntil: pickupEnd.add(Duration(hours: _safeHoursAfterPickup)),
       hygieneConfirmed: _hygieneConfirmed,
+      storageNote: widget.existingListing?.foodSafety?.storageNote,
     );
 
-    if (_isEditMode) {
-      final ok = await ref
-          .read(listingNotifierProvider.notifier)
-          .updateListing(
-            listingId: widget.existingListing!.id,
-            input: UpdateListingInput(
-              title: _titleController.text.trim(),
-              description: _descController.text.trim(),
-              channel: _channel,
-              discountFormat: _channel == ListingChannel.discount
-                  ? _format
-                  : null,
-              originalPrice: origPrice,
-              discountedPrice: discPrice,
-              remainingQuantity: qty,
-              pickupStart: pickupStart,
-              pickupEnd: pickupEnd,
-              imageKey: _imageKey,
-              imageUrl: _imageUrl,
-              foodSafety: safety,
-            ),
+    setState(() => _isSubmitting = true);
+    try {
+      if (_isEditMode) {
+        final ok = await ref
+            .read(listingNotifierProvider.notifier)
+            .updateListing(
+              listingId: widget.existingListing!.id,
+              input: UpdateListingInput(
+                title: _titleController.text.trim(),
+                description: _descController.text.trim(),
+                channel: _channel,
+                discountFormat: _channel == ListingChannel.discount
+                    ? _format
+                    : null,
+                originalPrice: origPrice,
+                discountedPrice: discPrice,
+                remainingQuantity: qty,
+                pickupStart: pickupStart,
+                pickupEnd: pickupEnd,
+                imageKey: _imageKey,
+                imageUrl: _imageUrl,
+                foodSafety: safety,
+              ),
+            );
+        if (!mounted) return;
+        if (!ok) {
+          snack.showError(
+            ref.read(listingNotifierProvider).failure?.message ??
+                'Gagal memperbarui stok.',
           );
-      if (!mounted) return;
-      if (!ok) {
-        snack.showError(
-          ref.read(listingNotifierProvider).failure?.message ??
-              'Gagal memperbarui stok.',
+          return;
+        }
+        await ref.read(listingNotifierProvider.notifier).loadListings();
+        if (!mounted) return;
+        snack.showSuccess(
+          'Stok diperbarui. Reservasi yang sudah masuk tetap berlaku.',
         );
+        context.safePop(true);
         return;
       }
-      snack.showSuccess(
-        'Stok diperbarui. Reservasi yang sudah masuk tetap berlaku.',
+
+      if (storeLocation == null) return;
+
+      final input = CreateListingInput(
+        partnerId: partnerId,
+        partnerName: storeLocation.placeName,
+        title: _titleController.text.trim(),
+        description: _descController.text.trim(),
+        channel: _channel,
+        discountFormat: _channel == ListingChannel.discount ? _format : null,
+        originalPrice: origPrice,
+        discountedPrice: discPrice,
+        quantity: qty,
+        volunteerAllocatedPortions: volunteerPortions,
+        pickupStart: pickupStart,
+        pickupEnd: pickupEnd,
+        location: storeLocation.point,
+        address: storeLocation.address,
+        imageKey: _imageKey,
+        imageUrl: _imageUrl,
+        foodSafety: safety,
       );
-      Navigator.of(context).pop(true);
-      return;
-    }
 
-    final input = CreateListingInput(
-      partnerId: partnerId,
-      partnerName: storeLocation.placeName,
-      title: _titleController.text.trim(),
-      description: _descController.text.trim(),
-      channel: _channel,
-      discountFormat: _channel == ListingChannel.discount ? _format : null,
-      originalPrice: origPrice,
-      discountedPrice: discPrice,
-      quantity: qty,
-      volunteerAllocatedPortions: volunteerPortions,
-      pickupStart: pickupStart,
-      pickupEnd: pickupEnd,
-      location: storeLocation.point,
-      address: storeLocation.address,
-      imageKey: _imageKey,
-      imageUrl: _imageUrl,
-      foodSafety: safety,
-    );
-
-    final createdListing = await ref
-        .read(listingNotifierProvider.notifier)
-        .createListing(input);
-    if (!mounted) return;
-    if (createdListing == null) {
-      final msg =
-          ref.read(listingNotifierProvider).failure?.message ??
-          'Gagal mengunggah stok.';
-      snack.showError(msg);
-      return;
-    }
-
-    var distributionOk = true;
-    if (volunteerPortions > 0 && recipient != null) {
-      distributionOk = await ref
-          .read(distributionNotifierProvider.notifier)
-          .createTask(
-            CreateDistributionInput(
-              listingId: createdListing.id,
-              listingTitle: createdListing.title,
-              partnerId: partnerId,
-              partnerName: storeLocation.placeName,
-              storeAddress: storeLocation.address,
-              storeLocation: storeLocation.point,
-              recipientId: recipient.ownerId,
-              recipientName: recipient.placeName,
-              recipientAddress: recipient.address,
-              recipientLocation: recipient.point,
-              portions: volunteerPortions,
-            ),
-          );
+      final createdListing = await ref
+          .read(listingNotifierProvider.notifier)
+          .createListing(input);
       if (!mounted) return;
-    }
+      if (createdListing == null) {
+        final msg =
+            ref.read(listingNotifierProvider).failure?.message ??
+            'Gagal mengunggah stok.';
+        snack.showError(msg);
+        return;
+      }
 
-    if (volunteerPortions > 0 && !distributionOk) {
-      snack.showInfo(
-        'Stok berhasil diunggah, namun tugas relawan gagal dibuat. '
-        'Anda dapat mengalokasikannya kembali dari Beranda.',
-      );
-    } else {
-      snack.showSuccess(
-        volunteerPortions > 0
-            ? 'Stok diunggah & $volunteerPortions porsi dikirim ke relawan.'
-            : 'Stok berhasil diunggah.',
-      );
+      var distributionOk = true;
+      if (volunteerPortions > 0 && recipient != null) {
+        distributionOk = await ref
+            .read(distributionNotifierProvider.notifier)
+            .createTask(
+              CreateDistributionInput(
+                listingId: createdListing.id,
+                listingTitle: createdListing.title,
+                partnerId: partnerId,
+                partnerName: storeLocation.placeName,
+                storeAddress: storeLocation.address,
+                storeLocation: storeLocation.point,
+                recipientId: recipient.ownerId,
+                recipientName: recipient.placeName,
+                recipientAddress: recipient.address,
+                recipientLocation: recipient.point,
+                portions: volunteerPortions,
+              ),
+            );
+        if (!mounted) return;
+      }
+
+      await ref.read(listingNotifierProvider.notifier).loadListings();
+      if (!mounted) return;
+      if (volunteerPortions > 0) {
+        await ref.read(distributionNotifierProvider.notifier).loadTasks();
+        if (!mounted) return;
+      }
+
+      if (volunteerPortions > 0 && !distributionOk) {
+        snack.showInfo(
+          'Stok berhasil diunggah, namun tugas relawan gagal dibuat. '
+          'Anda dapat mengalokasikannya kembali dari Beranda.',
+        );
+      } else {
+        snack.showSuccess(
+          volunteerPortions > 0
+              ? 'Stok diunggah & $volunteerPortions porsi dikirim ke relawan.'
+              : 'Stok berhasil diunggah.',
+        );
+      }
+      context.safePop(true);
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
     }
-    Navigator.of(context).pop();
   }
 
   @override
@@ -444,9 +597,10 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final textTheme = theme.textTheme;
-    final isLoading = ref.watch(
-      listingNotifierProvider.select((s) => s.isLoading),
-    );
+    final isLoading =
+        _isSubmitting ||
+        ref.watch(listingNotifierProvider.select((s) => s.isLoading)) ||
+        ref.watch(distributionNotifierProvider.select((s) => s.isLoading));
     final storeLocation = ref.watch(
       pinnedLocationNotifierProvider.select((s) => s.myLocation),
     );
@@ -454,8 +608,12 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
       pinnedLocationNotifierProvider.select((s) => s.verifiedRecipients),
     );
     final templates = ref.watch(listingTemplatesProvider);
-    final volunteerPortions =
-        int.tryParse(_volunteerPortionsController.text.trim()) ?? 0;
+    final storeHalalCode = _resolveHalalCertificateCode(
+      ref.watch(partnerHalalCertificateProvider),
+    );
+    final missingHalalCert =
+        _halalStatus == HalalStatus.halalCertified &&
+        (storeHalalCode == null || storeHalalCode.isEmpty);
     final selectedRecipient = _resolveRecipient(recipients);
 
     return AppBottomSheetScaffold(
@@ -472,453 +630,620 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            AppSurfaceCard(
-              padding: const EdgeInsets.all(AppSpacing.md),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            if (!_isEditMode && storeLocation == null) ...[
+              _MissingSetupBanner(
+                key: const Key('create_listing_missing_location_banner'),
+                icon: Icons.location_off_outlined,
+                message:
+                    'Titik lokasi toko belum diatur. Atur sekali di '
+                    'Pengaturan Awal sebelum mengunggah stok.',
+                actionKey: const Key('create_listing_pin_store_button'),
+                actionLabel: 'Atur Sekarang',
+                onAction: isLoading ? null : _openAccountSetup,
+                isError: true,
+              ),
+              const SizedBox(height: AppSpacing.md),
+            ],
+            _FormSectionCard(
+              icon: Icons.inventory_2_outlined,
+              title: '1. Foto & Detail Paket',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(
-                    Icons.location_pin,
-                    color: storeLocation != null
-                        ? colorScheme.primary
-                        : colorScheme.error,
+                  if (!_isEditMode && templates.isNotEmpty) ...[
+                    const _SubLabel('Template Rutin'),
+                    const SizedBox(height: AppSpacing.xs),
+                    Wrap(
+                      spacing: AppSpacing.xs,
+                      runSpacing: AppSpacing.xs,
+                      children: [
+                        for (final tpl in templates)
+                          InputChip(
+                            label: Text(tpl.title),
+                            avatar: const Icon(Icons.bolt_rounded, size: 16),
+                            onPressed: isLoading
+                                ? null
+                                : () => _applyTemplate(tpl),
+                            onDeleted: isLoading
+                                ? null
+                                : () async {
+                                    final err = await ref
+                                        .read(listingTemplatesProvider.notifier)
+                                        .deleteTemplate(tpl.id);
+                                    if (!mounted || err == null) return;
+                                    ref
+                                        .read(snackbarServiceProvider)
+                                        .showError(err);
+                                  },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                  ],
+                  const _SubLabel('Foto Produk *'),
+                  const SizedBox(height: AppSpacing.xs),
+                  Row(
+                    children: [
+                      if (_imageUrl != null && _imageUrl!.isNotEmpty)
+                        ListingPhotoView(
+                          imageUrl: _imageUrl!,
+                          width: 64,
+                          height: 64,
+                        )
+                      else
+                        Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            color: colorScheme.surfaceContainerHighest,
+                            borderRadius: AppRadius.circular(AppRadius.md),
+                            border: _showPhotoError
+                                ? Border.all(
+                                    color: colorScheme.error,
+                                    width: 1.5,
+                                  )
+                                : null,
+                          ),
+                          child: _isUploadingPhoto
+                              ? const Center(
+                                  child: SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                )
+                              : Icon(
+                                  Icons.add_a_photo_outlined,
+                                  color: _showPhotoError
+                                      ? colorScheme.error
+                                      : colorScheme.onSurfaceVariant,
+                                ),
+                        ),
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          children: [
+                            OutlinedButton.icon(
+                              key: const Key('create_listing_photo_gallery'),
+                              onPressed: isLoading || _isUploadingPhoto
+                                  ? null
+                                  : () => _pickPhoto(fromCamera: false),
+                              icon: const Icon(
+                                Icons.photo_library_outlined,
+                                size: 16,
+                              ),
+                              label: const Text('Galeri'),
+                            ),
+                            OutlinedButton.icon(
+                              key: const Key('create_listing_photo_camera'),
+                              onPressed: isLoading || _isUploadingPhoto
+                                  ? null
+                                  : () => _pickPhoto(fromCamera: true),
+                              icon: const Icon(
+                                Icons.photo_camera_outlined,
+                                size: 16,
+                              ),
+                              label: const Text('Kamera'),
+                            ),
+                            if (_imageUrl != null && _imageUrl!.isNotEmpty)
+                              TextButton.icon(
+                                key: const Key('create_listing_photo_remove'),
+                                onPressed: isLoading || _isUploadingPhoto
+                                    ? null
+                                    : () => setState(() {
+                                        _imageUrl = null;
+                                        _imageKey = null;
+                                      }),
+                                icon: const Icon(Icons.close_rounded, size: 16),
+                                label: const Text('Hapus'),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: Column(
+                  if (_showPhotoError &&
+                      (_imageUrl == null || _imageUrl!.isEmpty))
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.xs),
+                      child: Text(
+                        'Foto produk wajib diunggah sebelum publikasi.',
+                        key: const Key('create_listing_photo_error'),
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: AppSpacing.md),
+                  const _SubLabel('Saluran Stok'),
+                  const SizedBox(height: AppSpacing.xs),
+                  SegmentedButton<ListingChannel>(
+                    key: const Key('create_listing_channel_selector'),
+                    segments: const [
+                      ButtonSegment(
+                        value: ListingChannel.discount,
+                        label: Text('Mode Diskon'),
+                        icon: Icon(Icons.local_offer_outlined),
+                      ),
+                      ButtonSegment(
+                        value: ListingChannel.donation,
+                        label: Text('Donasi Gratis'),
+                        icon: Icon(Icons.volunteer_activism_outlined),
+                      ),
+                    ],
+                    selected: {_channel},
+                    onSelectionChanged: _isEditMode || isLoading
+                        ? null
+                        : (s) => setState(() => _channel = s.first),
+                  ),
+                  if (_isEditMode)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.xs),
+                      child: Text(
+                        'Saluran tidak dapat diubah saat edit. Gunakan opsi '
+                        'Konversi ke Donasi pada kartu listing.',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: AppSpacing.md),
+                  TextFormField(
+                    key: const Key('create_listing_title'),
+                    controller: _titleController,
+                    enabled: !isLoading,
+                    maxLength: 100,
+                    decoration: const InputDecoration(
+                      labelText: 'Nama Paket Makanan',
+                      hintText: 'Mis. Paket Nasi Campur Sore',
+                    ),
+                    validator: (value) {
+                      final text = value?.trim() ?? '';
+                      if (text.isEmpty) return 'Nama paket wajib diisi.';
+                      if (text.length < 3) return 'Minimal 3 karakter.';
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  TextFormField(
+                    key: const Key('create_listing_desc'),
+                    controller: _descController,
+                    enabled: !isLoading,
+                    maxLength: 300,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Deskripsi Singkat',
+                      hintText: 'Kondisi segar, dikemas rapi',
+                    ),
+                    validator: (value) {
+                      final text = value?.trim() ?? '';
+                      if (text.isEmpty) return 'Deskripsi wajib diisi.';
+                      if (text.length < 5) return 'Minimal 5 karakter.';
+                      return null;
+                    },
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            _FormSectionCard(
+              icon: Icons.sell_outlined,
+              title: '2. Harga & Stok',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_channel == ListingChannel.discount) ...[
+                    Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          storeLocation != null
-                              ? 'Lokasi Toko Tetap: ${storeLocation.placeName}'
-                              : 'Lokasi Toko Tetap Belum Diatur',
-                          style: textTheme.labelLarge?.copyWith(
-                            color: storeLocation != null
-                                ? colorScheme.onSurface
-                                : colorScheme.error,
-                            fontWeight: FontWeight.w600,
+                        Expanded(
+                          child: TextFormField(
+                            key: const Key('create_listing_orig_price'),
+                            controller: _origPriceController,
+                            enabled: !isLoading,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
+                            decoration: const InputDecoration(
+                              labelText: 'Harga Asli (Rp)',
+                            ),
+                            onChanged: (_) => setState(() {}),
+                            validator: _validateOriginalPrice,
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          storeLocation?.address ??
-                              'Wajib tandai titik peta toko agar posisi '
-                                  'listing tidak mengikuti GPS perangkat.',
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: TextFormField(
+                            key: const Key('create_listing_disc_price'),
+                            controller: _discPriceController,
+                            enabled: !isLoading,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
+                            decoration: const InputDecoration(
+                              labelText: 'Harga Diskon (Rp)',
+                            ),
+                            onChanged: (_) => setState(() {}),
+                            validator: _validateDiscountPrice,
                           ),
                         ),
                       ],
                     ),
-                  ),
-                  TextButton(
-                    key: const Key('create_listing_pin_store_button'),
-                    onPressed: () => showAppBottomSheet<void>(
-                      context: context,
-                      builder: (_) => const PinnedLocationPickerSheet(),
-                    ),
-                    child: Text(storeLocation != null ? 'Ubah' : 'Atur Pin'),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            if (!_isEditMode && templates.isNotEmpty) ...[
-              Text(
-                'Pakai Template Rutin',
-                style: textTheme.labelLarge?.copyWith(
-                  color: colorScheme.onSurface,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Wrap(
-                spacing: AppSpacing.xs,
-                runSpacing: AppSpacing.xs,
-                children: [
-                  for (final tpl in templates)
-                    InputChip(
-                      label: Text(tpl.title),
-                      avatar: const Icon(Icons.bolt_rounded, size: 16),
-                      onPressed: isLoading ? null : () => _applyTemplate(tpl),
-                      onDeleted: isLoading
-                          ? null
-                          : () => ref
-                                .read(listingTemplatesProvider.notifier)
-                                .deleteTemplate(tpl.id),
-                    ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.md),
-            ],
-            Row(
-              children: [
-                if (_imageUrl != null && _imageUrl!.isNotEmpty)
-                  ListingPhotoView(imageUrl: _imageUrl!, width: 64, height: 64)
-                else
-                  Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: colorScheme.surfaceContainerHighest,
-                      borderRadius: AppRadius.circular(AppRadius.md),
-                    ),
-                    child: _isUploadingPhoto
-                        ? const Center(
-                            child: SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          )
-                        : Icon(
-                            Icons.fastfood_outlined,
-                            color: colorScheme.onSurfaceVariant,
+                    const SizedBox(height: AppSpacing.xs),
+                    Wrap(
+                      spacing: AppSpacing.xs,
+                      runSpacing: AppSpacing.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        for (final pct in const [30, 50, 70])
+                          ActionChip(
+                            key: Key('create_listing_discount_preset_$pct'),
+                            label: Text('-$pct%'),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: isLoading
+                                ? null
+                                : () => _applyDiscountPreset(pct),
                           ),
-                  ),
-                const SizedBox(width: AppSpacing.md),
-                Expanded(
-                  child: Wrap(
-                    spacing: AppSpacing.xs,
-                    runSpacing: AppSpacing.xs,
-                    children: [
-                      OutlinedButton.icon(
-                        key: const Key('create_listing_photo_gallery'),
-                        onPressed: isLoading || _isUploadingPhoto
-                            ? null
-                            : () => _pickPhoto(fromCamera: false),
-                        icon: const Icon(
-                          Icons.photo_library_outlined,
-                          size: 16,
+                      ],
+                    ),
+                    if (_discountPreviewLabel() case final preview?) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        preview,
+                        style: textTheme.labelMedium?.copyWith(
+                          color: colorScheme.primary,
+                          fontWeight: FontWeight.w600,
                         ),
-                        label: const Text('Foto Galeri'),
                       ),
-                      OutlinedButton.icon(
-                        key: const Key('create_listing_photo_camera'),
-                        onPressed: isLoading || _isUploadingPhoto
-                            ? null
-                            : () => _pickPhoto(fromCamera: true),
-                        icon: const Icon(Icons.photo_camera_outlined, size: 16),
-                        label: const Text('Kamera'),
-                      ),
-                      if (_imageUrl != null && _imageUrl!.isNotEmpty)
-                        TextButton.icon(
-                          key: const Key('create_listing_photo_remove'),
-                          onPressed: isLoading || _isUploadingPhoto
-                              ? null
-                              : () => setState(() => _imageUrl = null),
-                          icon: const Icon(Icons.close_rounded, size: 16),
-                          label: const Text('Hapus'),
-                        ),
                     ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-            SegmentedButton<ListingChannel>(
-              segments: const [
-                ButtonSegment(
-                  value: ListingChannel.discount,
-                  label: Text('Mode Diskon'),
-                  icon: Icon(Icons.local_offer_outlined),
-                ),
-                ButtonSegment(
-                  value: ListingChannel.donation,
-                  label: Text('Donasi Gratis'),
-                  icon: Icon(Icons.volunteer_activism_outlined),
-                ),
-              ],
-              selected: {_channel},
-              onSelectionChanged: (s) => setState(() => _channel = s.first),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            TextFormField(
-              key: const Key('create_listing_title'),
-              controller: _titleController,
-              enabled: !isLoading,
-              maxLength: 100,
-              decoration: const InputDecoration(
-                labelText: 'Nama Paket Makanan',
-                hintText: 'Mis. Paket Nasi Campur Sore',
-              ),
-              validator: (value) {
-                final text = value?.trim() ?? '';
-                if (text.isEmpty) return 'Nama paket wajib diisi.';
-                if (text.length < 3) return 'Minimal 3 karakter.';
-                return null;
-              },
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            TextFormField(
-              key: const Key('create_listing_desc'),
-              controller: _descController,
-              enabled: !isLoading,
-              maxLength: 300,
-              decoration: const InputDecoration(
-                labelText: 'Deskripsi Singkat',
-                hintText: 'Kondisi segar, dikemas rapi',
-              ),
-              validator: (value) {
-                final text = value?.trim() ?? '';
-                if (text.isEmpty) return 'Deskripsi wajib diisi.';
-                if (text.length < 5) return 'Minimal 5 karakter.';
-                return null;
-              },
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            if (_channel == ListingChannel.discount) ...[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      key: const Key('create_listing_orig_price'),
-                      controller: _origPriceController,
-                      enabled: !isLoading,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: const InputDecoration(
-                        labelText: 'Harga Asli (Rp)',
-                      ),
-                      onChanged: (_) => setState(() {}),
-                      validator: _validateOriginalPrice,
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: TextFormField(
-                      key: const Key('create_listing_disc_price'),
-                      controller: _discPriceController,
-                      enabled: !isLoading,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: const InputDecoration(
-                        labelText: 'Harga Diskon (Rp)',
-                      ),
-                      onChanged: (_) => setState(() {}),
-                      validator: _validateDiscountPrice,
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  SizedBox(
-                    width: 84,
-                    child: TextFormField(
+                    const SizedBox(height: AppSpacing.md),
+                    TextFormField(
                       key: const Key('create_listing_qty'),
                       controller: _qtyController,
                       enabled: !isLoading,
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: const InputDecoration(labelText: 'Porsi'),
-                      validator: (v) {
-                        final qty = int.tryParse(v?.trim() ?? '') ?? 0;
-                        if (qty <= 0) return 'Min. 1';
-                        if (qty > 500) return 'Maks. 500';
-                        return null;
-                      },
+                      decoration: const InputDecoration(
+                        labelText: 'Jumlah Porsi Tersedia',
+                      ),
+                      validator: _validateQuantity,
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Wrap(
-                spacing: AppSpacing.xs,
-                runSpacing: AppSpacing.xs,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (final pct in const [30, 50, 70])
-                    ActionChip(
-                      key: Key('create_listing_discount_preset_$pct'),
-                      label: Text('-$pct%'),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: isLoading
+                    const SizedBox(height: AppSpacing.md),
+                    const _SubLabel('Format Penjualan'),
+                    const SizedBox(height: AppSpacing.xs),
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.xs,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Flash Sale (10–99%)'),
+                          selected: _format == DiscountFormat.flashSale,
+                          onSelected: isLoading
+                              ? null
+                              : (_) => setState(
+                                  () => _format = DiscountFormat.flashSale,
+                                ),
+                        ),
+                        ChoiceChip(
+                          label: const Text('Surprise Bag'),
+                          selected: _format == DiscountFormat.surpriseBag,
+                          onSelected: isLoading
+                              ? null
+                              : (_) => setState(
+                                  () => _format = DiscountFormat.surpriseBag,
+                                ),
+                        ),
+                      ],
+                    ),
+                  ] else
+                    TextFormField(
+                      key: const Key('create_listing_qty'),
+                      controller: _qtyController,
+                      enabled: !isLoading,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(
+                        labelText: 'Jumlah Porsi Donasi Gratis',
+                      ),
+                      validator: _validateQuantity,
+                    ),
+                  if (!_isEditMode) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      key: const Key('create_listing_volunteer_toggle'),
+                      contentPadding: EdgeInsets.zero,
+                      value: _allocateToVolunteer,
+                      onChanged: isLoading
                           ? null
-                          : () => _applyDiscountPreset(pct),
-                    ),
-                  if (_discountPreviewLabel() case final preview?)
-                    Text(
-                      preview,
-                      style: textTheme.labelMedium?.copyWith(
-                        color: colorScheme.primary,
-                        fontWeight: FontWeight.w600,
+                          : (enabled) => setState(() {
+                              _allocateToVolunteer = enabled;
+                              if (!enabled) {
+                                _volunteerPortionsController.text = '0';
+                              } else if (_volunteerPortionsController.text
+                                      .trim() ==
+                                  '0') {
+                                _volunteerPortionsController.text = '1';
+                              }
+                            }),
+                      title: Text(
+                        'Alokasikan porsi untuk Relawan',
+                        style: textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Sebagian porsi diantar relawan ke panti.',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
+                    if (_allocateToVolunteer) ...[
+                      TextFormField(
+                        key: const Key('create_listing_volunteer_portions'),
+                        controller: _volunteerPortionsController,
+                        enabled: !isLoading,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        decoration: const InputDecoration(
+                          labelText: 'Jumlah Porsi untuk Relawan',
+                        ),
+                        onChanged: (_) => setState(() {}),
+                        validator: _validateVolunteerPortions,
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      const _SubLabel('Panti / Penerima Tujuan'),
+                      const SizedBox(height: AppSpacing.xs),
+                      if (recipients.isEmpty)
+                        Text(
+                          'Belum ada penerima terverifikasi yang menandai '
+                          'titik peta.',
+                          style: textTheme.bodySmall?.copyWith(
+                            color: colorScheme.error,
+                          ),
+                        )
+                      else
+                        Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          children: [
+                            for (final r in recipients)
+                              ChoiceChip(
+                                label: Text(r.placeName),
+                                selected:
+                                    selectedRecipient?.ownerId == r.ownerId,
+                                onSelected: isLoading
+                                    ? null
+                                    : (_) => setState(
+                                        () => _selectedRecipientId = r.ownerId,
+                                      ),
+                              ),
+                          ],
+                        ),
+                    ],
+                  ],
                 ],
               ),
-            ] else
-              TextFormField(
-                key: const Key('create_listing_qty'),
-                controller: _qtyController,
-                enabled: !isLoading,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
-                  labelText: 'Jumlah Porsi Donasi Gratis',
-                  helperText:
-                      'Langsung terbit sebagai Donasi Gratis tanpa perlu '
-                      'mode Flash Sale / Surprise Bag.',
-                ),
-                validator: (v) {
-                  final qty = int.tryParse(v?.trim() ?? '') ?? 0;
-                  if (qty <= 0) return 'Min. 1';
-                  if (qty > 500) return 'Maks. 500';
-                  return null;
-                },
-              ),
-            if (!_isEditMode) ...[
-              const SizedBox(height: AppSpacing.sm),
-              TextFormField(
-                key: const Key('create_listing_volunteer_portions'),
-                controller: _volunteerPortionsController,
-                enabled: !isLoading,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
-                  labelText: 'Porsi untuk Relawan Distribusi (Opsional)',
-                  helperText:
-                      'Diisi > 0 jika sebagian porsi diantar relawan ke panti.',
-                ),
-                onChanged: (_) => setState(() {}),
-                validator: _validateVolunteerPortions,
-              ),
-              if (volunteerPortions > 0) ...[
-                const SizedBox(height: AppSpacing.xs),
-                if (recipients.isEmpty)
-                  Text(
-                    'Belum ada penerima terverifikasi yang menandai titik '
-                    'peta.',
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colorScheme.error,
-                    ),
-                  )
-                else
+            ),
+            const SizedBox(height: AppSpacing.md),
+            _FormSectionCard(
+              icon: Icons.timer_outlined,
+              title: '3. Jadwal & Ketahanan Pangan',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Builder(
+                    builder: (_) {
+                      final nowUtc = ref.watch(clockProvider)().toUtc();
+                      final previewEnd = _resolvePickupWindow(nowUtc).end;
+                      final duration = _formatDurationLabel(
+                        _pickupDurationMinutes,
+                      );
+                      final endTime = AppFormatters.formatWibTime(previewEnd);
+                      return Text(
+                        'Durasi: $duration • Berakhir: $endTime',
+                        key: const Key('create_listing_timer_preview'),
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  const _SubLabel('Durasi Pengambilan'),
+                  const SizedBox(height: AppSpacing.xs),
+                  Wrap(
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final minutes in const [60, 120, 240, 360])
+                        ChoiceChip(
+                          key: Key('timer_preset_$minutes'),
+                          label: Text(_formatDurationLabel(minutes)),
+                          selected: _pickupDurationMinutes == minutes,
+                          onSelected: isLoading
+                              ? null
+                              : (_) => setState(
+                                  () => _pickupDurationMinutes = minutes,
+                                ),
+                        ),
+                      OutlinedButton.icon(
+                        key: const Key('timer_pick_end_time'),
+                        onPressed: isLoading ? null : _pickCustomEndTime,
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: const Icon(Icons.schedule_rounded, size: 16),
+                        label: const Text('Atur Jam'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  const _SubLabel('Aman dikonsumsi setelah ambil'),
+                  const SizedBox(height: AppSpacing.xs),
                   Wrap(
                     spacing: AppSpacing.xs,
                     runSpacing: AppSpacing.xs,
                     children: [
-                      for (final r in recipients)
+                      for (final h in const [2, 4, 6, 12])
                         ChoiceChip(
-                          label: Text(r.placeName),
-                          selected: selectedRecipient?.ownerId == r.ownerId,
-                          onSelected: (_) =>
-                              setState(() => _selectedRecipientId = r.ownerId),
+                          label: Text('+$h jam'),
+                          selected: _safeHoursAfterPickup == h,
+                          onSelected: isLoading
+                              ? null
+                              : (_) =>
+                                    setState(() => _safeHoursAfterPickup = h),
                         ),
                     ],
                   ),
-              ],
-            ],
-            if (_channel == ListingChannel.discount) ...[
-              const SizedBox(height: AppSpacing.md),
-              Wrap(
-                spacing: AppSpacing.sm,
-                children: [
-                  ChoiceChip(
-                    label: const Text('Flash Sale (10–90%)'),
-                    selected: _format == DiscountFormat.flashSale,
-                    onSelected: (_) =>
-                        setState(() => _format = DiscountFormat.flashSale),
-                  ),
-                  ChoiceChip(
-                    label: const Text('Surprise Bag'),
-                    selected: _format == DiscountFormat.surpriseBag,
-                    onSelected: (_) =>
-                        setState(() => _format = DiscountFormat.surpriseBag),
-                  ),
                 ],
               ),
-            ],
+            ),
             const SizedBox(height: AppSpacing.md),
-            Text(
-              'Jendela Pengambilan: $_pickupDurationHours jam '
-              '• Aman konsumsi: +$_safeHoursAfterPickup jam',
-              style: textTheme.labelMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
+            _FormSectionCard(
+              icon: Icons.verified_user_outlined,
+              title: '4. Keamanan Pangan & Higienitas',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const _SubLabel('Status Halal'),
+                  const SizedBox(height: AppSpacing.xs),
+                  Wrap(
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      for (final h in HalalStatus.values)
+                        ChoiceChip(
+                          key: Key('halal_status_${h.name}'),
+                          label: Text(AppFormatters.halalLabel(h)),
+                          selected: _halalStatus == h,
+                          onSelected: isLoading
+                              ? null
+                              : (_) => setState(() {
+                                  _halalStatus = h;
+                                  if (h != HalalStatus.halalCertified) {
+                                    _showHalalCertError = false;
+                                  }
+                                }),
+                        ),
+                    ],
+                  ),
+                  if (missingHalalCert) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    _MissingSetupBanner(
+                      key: const Key('create_listing_store_halal_banner'),
+                      icon: Icons.verified_outlined,
+                      message:
+                          'Kode Sertifikasi Halal MUI toko belum diatur di '
+                          'Pengaturan Awal.',
+                      actionKey: const Key(
+                        'create_listing_set_halal_cert_button',
+                      ),
+                      actionLabel: 'Atur Sekarang',
+                      onAction: isLoading ? null : _openAccountSetup,
+                      isError: _showHalalCertError,
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.md),
+                  const _SubLabel('Kategori Pangan'),
+                  const SizedBox(height: AppSpacing.xs),
+                  Wrap(
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      for (final c in FoodCategory.values)
+                        ChoiceChip(
+                          label: Text(AppFormatters.foodCategoryLabel(c)),
+                          selected: _category == c,
+                          onSelected: isLoading
+                              ? null
+                              : (_) => setState(() => _category = c),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  const _SubLabel('Alergen (Opsional)'),
+                  const SizedBox(height: AppSpacing.xs),
+                  Wrap(
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      for (final a in FoodAllergen.values)
+                        FilterChip(
+                          label: Text(AppFormatters.allergenLabel(a)),
+                          selected: _allergens.contains(a),
+                          onSelected: isLoading
+                              ? null
+                              : (selected) => setState(() {
+                                  if (selected) {
+                                    _allergens.add(a);
+                                  } else {
+                                    _allergens.remove(a);
+                                  }
+                                }),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _hygieneConfirmed,
+                    onChanged: isLoading
+                        ? null
+                        : (v) => setState(() {
+                            _hygieneConfirmed = v ?? false;
+                            if (_hygieneConfirmed) _showHygieneError = false;
+                          }),
+                    title: const Text(
+                      'Saya menyatakan makanan higienis dan layak konsumsi.',
+                    ),
+                  ),
+                  if (_showHygieneError && !_hygieneConfirmed)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                      child: Text(
+                        'Konfirmasi higienitas wajib dicentang sebelum '
+                        'publikasi.',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.error,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
-            Slider(
-              value: _pickupDurationHours.toDouble(),
-              min: 1,
-              max: 12,
-              divisions: 11,
-              label: '$_pickupDurationHours jam',
-              onChanged: (v) =>
-                  setState(() => _pickupDurationHours = v.round()),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Text(
-              'Deklarasi Halal & Kategori',
-              style: textTheme.labelLarge?.copyWith(
-                color: colorScheme.onSurface,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Wrap(
-              spacing: AppSpacing.xs,
-              runSpacing: AppSpacing.xs,
-              children: [
-                for (final h in HalalStatus.values)
-                  ChoiceChip(
-                    label: Text(AppFormatters.halalLabel(h)),
-                    selected: _halalStatus == h,
-                    onSelected: (_) => setState(() => _halalStatus = h),
-                  ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Wrap(
-              spacing: AppSpacing.xs,
-              runSpacing: AppSpacing.xs,
-              children: [
-                for (final c in FoodCategory.values)
-                  ChoiceChip(
-                    label: Text(AppFormatters.foodCategoryLabel(c)),
-                    selected: _category == c,
-                    onSelected: (_) => setState(() => _category = c),
-                  ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Wrap(
-              spacing: AppSpacing.xs,
-              runSpacing: AppSpacing.xs,
-              children: [
-                for (final a in FoodAllergen.values)
-                  FilterChip(
-                    label: Text(AppFormatters.allergenLabel(a)),
-                    selected: _allergens.contains(a),
-                    onSelected: (selected) => setState(() {
-                      if (selected) {
-                        _allergens.add(a);
-                      } else {
-                        _allergens.remove(a);
-                      }
-                    }),
-                  ),
-              ],
-            ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _hygieneConfirmed,
-              onChanged: (v) => setState(() {
-                _hygieneConfirmed = v ?? false;
-                if (_hygieneConfirmed) _showHygieneError = false;
-              }),
-              title: const Text(
-                'Saya menyatakan makanan higienis dan layak konsumsi.',
-              ),
-            ),
-            if (_showHygieneError && !_hygieneConfirmed)
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                child: Text(
-                  'Konfirmasi higienitas wajib dicentang sebelum publikasi.',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colorScheme.error,
-                  ),
-                ),
-              ),
-            const SizedBox(height: AppSpacing.sm),
+            const SizedBox(height: AppSpacing.md),
             if (!_isEditMode) ...[
               OutlinedButton.icon(
                 key: const Key('create_listing_save_template'),
@@ -931,11 +1256,141 @@ class _CreateListingSheetState extends ConsumerState<CreateListingSheet> {
             AuthSubmitButton(
               key: const Key('create_listing_submit'),
               label: _isEditMode ? 'Simpan Perubahan' : 'Publikasikan Stok',
-              isLoading: isLoading,
+              isLoading: isLoading || _isUploadingPhoto,
               onPressed: _submit,
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _FormSectionCard extends StatelessWidget {
+  const new({required this.icon, required this.title, required this.child});
+
+  final IconData icon;
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Material(
+      color: colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppRadius.circular(AppRadius.md),
+        side: BorderSide(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.6),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 18, color: colorScheme.primary),
+                const SizedBox(width: AppSpacing.xs),
+                Text(
+                  title,
+                  style: textTheme.titleSmall?.copyWith(
+                    color: colorScheme.onSurface,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.md),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SubLabel extends StatelessWidget {
+  const new(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Text(
+      text,
+      style: textTheme.labelMedium?.copyWith(
+        color: colorScheme.onSurfaceVariant,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+  }
+}
+
+class _MissingSetupBanner extends StatelessWidget {
+  const new({
+    required this.icon,
+    required this.message,
+    required this.actionKey,
+    required this.actionLabel,
+    required this.onAction,
+    required this.isError,
+    super.key,
+  });
+
+  final IconData icon;
+  final String message;
+  final Key actionKey;
+  final String actionLabel;
+  final VoidCallback? onAction;
+  final bool isError;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: isError
+            ? colorScheme.errorContainer.withValues(alpha: 0.45)
+            : colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        borderRadius: AppRadius.circular(AppRadius.md),
+        border: Border.all(
+          color: isError ? colorScheme.error : colorScheme.outlineVariant,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            size: 18,
+            color: isError ? colorScheme.error : colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              message,
+              style: textTheme.bodySmall?.copyWith(
+                color: isError ? colorScheme.error : colorScheme.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          TextButton(
+            key: actionKey,
+            onPressed: onAction,
+            child: Text(actionLabel),
+          ),
+        ],
       ),
     );
   }

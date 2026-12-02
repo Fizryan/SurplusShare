@@ -16,11 +16,11 @@ class NotificationDevice {
   });
 
   factory fromJson(Map<String, dynamic> json) {
-    final rawCreated = json['createdAt'] as String?;
+    final rawCreated = json['createdAt']?.toString();
     return NotificationDevice(
-      id: json['id'] as String? ?? '',
-      token: json['token'] as String? ?? '',
-      platform: json['platform'] as String? ?? 'android',
+      id: json['id']?.toString() ?? '',
+      token: json['token']?.toString() ?? '',
+      platform: json['platform']?.toString() ?? 'android',
       createdAt: rawCreated != null
           ? DateTime.tryParse(rawCreated)?.toUtc()
           : null,
@@ -58,10 +58,6 @@ abstract interface class DevicePushTokenService {
 
   Future<Either<String, void>> unregisterDevice(String deviceId);
 
-  Future<Either<String, bool>> getPreference();
-
-  Future<Either<String, bool>> updatePreference({required bool enabled});
-
   Future<Either<String, void>> updateLastKnownLocation({
     required double lat,
     required double lng,
@@ -93,16 +89,6 @@ final class DemoDevicePushTokenService implements DevicePushTokenService {
   @override
   Future<Either<String, void>> unregisterDevice(String deviceId) async {
     return const Right(null);
-  }
-
-  @override
-  Future<Either<String, bool>> getPreference() async {
-    return const Right(true);
-  }
-
-  @override
-  Future<Either<String, bool>> updatePreference({required bool enabled}) async {
-    return Right(enabled);
   }
 
   @override
@@ -146,8 +132,8 @@ final class RemoteDevicePushTokenService implements DevicePushTokenService {
           'Gagal mendaftarkan token notifikasi.',
         ),
       );
-    } on Object catch (e) {
-      return Left(e.toString());
+    } on Object {
+      return const Left('Gagal memproses pengaturan notifikasi.');
     }
   }
 
@@ -170,8 +156,8 @@ final class RemoteDevicePushTokenService implements DevicePushTokenService {
           'Gagal memuat daftar perangkat notifikasi.',
         ),
       );
-    } on Object catch (e) {
-      return Left(e.toString());
+    } on Object {
+      return const Left('Gagal memproses pengaturan notifikasi.');
     }
   }
 
@@ -187,49 +173,8 @@ final class RemoteDevicePushTokenService implements DevicePushTokenService {
           'Gagal menghapus perangkat notifikasi.',
         ),
       );
-    } on Object catch (e) {
-      return Left(e.toString());
-    }
-  }
-
-  @override
-  Future<Either<String, bool>> getPreference() async {
-    try {
-      final response = await _dio.get<dynamic>(
-        ApiEndpoints.notificationPreference,
-      );
-      final map = ApiResponseParser.unwrapMap(response.data);
-      return Right(map['enabled'] != false);
-    } on DioException catch (e) {
-      return Left(
-        ApiResponseParser.extractErrorMessage(
-          e,
-          'Gagal memuat preferensi notifikasi.',
-        ),
-      );
-    } on Object catch (e) {
-      return Left(e.toString());
-    }
-  }
-
-  @override
-  Future<Either<String, bool>> updatePreference({required bool enabled}) async {
-    try {
-      final response = await _dio.put<dynamic>(
-        ApiEndpoints.notificationPreference,
-        data: <String, dynamic>{'enabled': enabled},
-      );
-      final map = ApiResponseParser.unwrapMap(response.data);
-      return Right(map['enabled'] == true);
-    } on DioException catch (e) {
-      return Left(
-        ApiResponseParser.extractErrorMessage(
-          e,
-          'Gagal memperbarui preferensi notifikasi.',
-        ),
-      );
-    } on Object catch (e) {
-      return Left(e.toString());
+    } on Object {
+      return const Left('Gagal memproses pengaturan notifikasi.');
     }
   }
 
@@ -251,8 +196,8 @@ final class RemoteDevicePushTokenService implements DevicePushTokenService {
           'Gagal memperbarui lokasi terakhir.',
         ),
       );
-    } on Object catch (e) {
-      return Left(e.toString());
+    } on Object {
+      return const Left('Gagal memproses pengaturan notifikasi.');
     }
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:surplus_share/core/network/api_response_parser.dart';
 import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/features/kyc/domain/models/kyc_document.dart';
 import 'package:surplus_share/features/kyc/domain/models/recipient_category.dart';
@@ -18,6 +19,7 @@ class KycApplication {
     required this.submittedAt,
     this.requestedRole,
     this.registrationNumber,
+    this.imageUrl,
     this.approvedDailyQuota,
     this.rejectionReason,
     this.reviewedAt,
@@ -35,15 +37,10 @@ class KycApplication {
         (json['submitted_at'] ?? json['submittedAt'] ?? json['createdAt'])
             as String?;
 
-    AppRole? parsedRole;
-    if (rawRequestedRole != null && rawRequestedRole.trim().isNotEmpty) {
-      for (final r in AppRole.values) {
-        if (r.name.toLowerCase() == rawRequestedRole.trim().toLowerCase()) {
-          parsedRole = r;
-          break;
-        }
-      }
-    }
+    final parsedRole =
+        rawRequestedRole != null && rawRequestedRole.trim().isNotEmpty
+        ? AppRole.fromBackendValue(rawRequestedRole)
+        : null;
 
     return KycApplication(
       id: json['id'] as String? ?? '',
@@ -60,6 +57,9 @@ class KycApplication {
       registrationNumber:
           json['registration_number'] as String? ??
           json['registrationNumber'] as String?,
+      imageUrl: ApiResponseParser.nonEmptyString(
+        json['imageUrl'] ?? json['image_url'],
+      ),
       address: json['address'] as String? ?? '',
       contactPhone:
           json['contact_phone'] as String? ??
@@ -76,10 +76,9 @@ class KycApplication {
                 KycDocument.fromJson(Map<String, dynamic>.from(item)),
             ]
           : const <KycDocument>[],
-      status: KycStatus.values.firstWhere(
-        (e) => e.name == rawStatus,
-        orElse: () => KycStatus.pending,
-      ),
+      status: rawStatus.trim().isNotEmpty
+          ? KycStatus.fromBackendValue(rawStatus)
+          : KycStatus.pending,
       approvedDailyQuota:
           (json['approved_daily_quota'] as num? ??
                   json['approvedDailyQuota'] as num?)
@@ -87,11 +86,13 @@ class KycApplication {
       rejectionReason:
           json['rejection_reason'] as String? ??
           json['rejectionReason'] as String?,
-      submittedAt: rawSubmittedAt != null
-          ? DateTime.parse(rawSubmittedAt).toUtc()
-          : DateTime.now().toUtc(),
+      submittedAt:
+          (rawSubmittedAt != null
+              ? DateTime.tryParse(rawSubmittedAt)?.toUtc()
+              : null) ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
       reviewedAt: rawReviewedAt is String
-          ? DateTime.parse(rawReviewedAt).toUtc()
+          ? DateTime.tryParse(rawReviewedAt)?.toUtc()
           : null,
       reviewedBy:
           json['reviewed_by'] as String? ?? json['reviewedBy'] as String?,
@@ -104,6 +105,7 @@ class KycApplication {
   final String organizationName;
   final RecipientCategory category;
   final String? registrationNumber;
+  final String? imageUrl;
   final String address;
   final String contactPhone;
   final int beneficiaryCount;
@@ -115,12 +117,31 @@ class KycApplication {
   final DateTime? reviewedAt;
   final String? reviewedBy;
 
+  /// Deduplicated list of previewable document image URLs / local paths from
+  /// both top-level [imageUrl] and attached [documents].
+  List<String> get previewImageUrls {
+    final seen = <String>{};
+    final urls = <String>[];
+    final top = imageUrl?.trim();
+    if (top != null && top.isNotEmpty && seen.add(top)) {
+      urls.add(top);
+    }
+    for (final doc in documents) {
+      final preview = doc.previewImageUrl;
+      if (preview != null && seen.add(preview)) {
+        urls.add(preview);
+      }
+    }
+    return List<String>.unmodifiable(urls);
+  }
+
   bool get isApproved => status == KycStatus.approved;
   bool get isPending => status == KycStatus.pending;
   bool get canResubmit => status == KycStatus.rejected;
 
   KycApplication copyWith({
     AppRole? requestedRole,
+    String? imageUrl,
     List<KycDocument>? documents,
     KycStatus? status,
     int? approvedDailyQuota,
@@ -137,6 +158,7 @@ class KycApplication {
       organizationName: organizationName,
       category: category,
       registrationNumber: registrationNumber,
+      imageUrl: imageUrl ?? this.imageUrl,
       address: address,
       contactPhone: contactPhone,
       beneficiaryCount: beneficiaryCount,
@@ -164,6 +186,7 @@ class KycApplication {
         other.organizationName == organizationName &&
         other.category == category &&
         other.registrationNumber == registrationNumber &&
+        other.imageUrl == imageUrl &&
         other.address == address &&
         other.contactPhone == contactPhone &&
         other.beneficiaryCount == beneficiaryCount &&
@@ -184,6 +207,7 @@ class KycApplication {
     organizationName,
     category,
     registrationNumber,
+    imageUrl,
     address,
     contactPhone,
     beneficiaryCount,

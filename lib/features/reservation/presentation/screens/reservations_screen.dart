@@ -1,7 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_enum.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:surplus_share/app/shell/app_shell.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
@@ -14,6 +17,7 @@ import 'package:surplus_share/core/shared/widgets/app_error_banner.dart';
 import 'package:surplus_share/core/shared/widgets/app_skeleton_card.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
+import 'package:surplus_share/core/utils/extensions/scroll_controller_extensions.dart';
 import 'package:surplus_share/features/distribution/domain/models/distribution_task.dart';
 import 'package:surplus_share/features/distribution/presentation/provider/distribution_provider.dart';
 import 'package:surplus_share/features/distribution/presentation/widgets/distribution_pin_sheet.dart';
@@ -44,8 +48,10 @@ class ReservationsScreen extends ConsumerStatefulWidget {
 }
 
 class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
-  final _scrollController = ScrollController();
+  final _distributionScrollController = ScrollController();
+  final _reservationScrollController = ScrollController();
   final _searchController = TextEditingController();
+  bool _showSearch = false;
   String _searchQuery = '';
   _ReservationView _view = _ReservationView.incoming;
   _VolunteerView _volunteerView = _VolunteerView.available;
@@ -53,19 +59,27 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
 
   @override
   void dispose() {
-    _scrollController.dispose();
+    _distributionScrollController.dispose();
+    _reservationScrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
-  void _scrollToTop() {
-    if (!_scrollController.hasClients) return;
-    _scrollController.animateTo(
-      0,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-    );
+  void _scrollToTop({required bool showDistribution}) {
+    (showDistribution
+            ? _distributionScrollController
+            : _reservationScrollController)
+        .scrollToTop();
   }
+
+  static bool _isActiveDistribution(DistributionStatus status) =>
+      status == DistributionStatus.open ||
+      status == DistributionStatus.accepted ||
+      status == DistributionStatus.pickedUp;
+
+  static bool _isActiveReservation(ReservationStatus status) =>
+      status == ReservationStatus.pendingPayment ||
+      status == ReservationStatus.confirmed;
 
   Future<void> _refresh({
     required bool isPartner,
@@ -80,6 +94,29 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
       return notifier.loadPartnerReservations();
     }
     return notifier.loadMyReservations();
+  }
+
+  Future<void> _showFilterSheet({
+    required BuildContext context,
+    required bool isVolunteer,
+    required _ReservationView activeView,
+    required AppRole role,
+    required String? userId,
+  }) async {
+    await showAppBottomSheet<void>(
+      context: context,
+      builder: (_) => _ReservationsFilterSheet(
+        isVolunteer: isVolunteer,
+        activeView: activeView,
+        volunteerView: _volunteerView,
+        role: role,
+        userId: userId,
+        initialStatusFilter: _statusFilter,
+        onStatusFilterChanged: (next) => setState(() => _statusFilter = next),
+        onReset: () =>
+            setState(() => _statusFilter = _ActivityStatusFilter.all),
+      ),
+    );
   }
 
   Future<void> _confirmPayment(String reservationId) async {
@@ -112,12 +149,11 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
         ? '${baseUri.scheme}://${baseUri.authority}/payments'
         : '';
 
-    final outcome = await Navigator.of(context).push<XenditCheckoutOutcome>(
-      MaterialPageRoute<XenditCheckoutOutcome>(
-        builder: (_) => XenditCheckoutScreen(
-          paymentUrl: session.checkoutUrl,
-          returnUrlBase: returnUrlBase,
-        ),
+    final outcome = await context.push<XenditCheckoutOutcome>(
+      RouteEnum.xenditCheckout.path,
+      extra: XenditCheckoutArgs(
+        paymentUrl: session.checkoutUrl,
+        returnUrlBase: returnUrlBase,
       ),
     );
     if (!mounted) return;
@@ -144,6 +180,19 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
     }
   }
 
+  Future<void> _handlePaymentTimeout(String orderCode) async {
+    final cancelled = await ref
+        .read(reservationNotifierProvider.notifier)
+        .cancelExpiredPendingPayments();
+    if (!mounted || cancelled <= 0) return;
+    ref
+        .read(snackbarServiceProvider)
+        .showInfo(
+          'Reservasi #$orderCode otomatis dibatalkan karena melewati batas '
+          'pembayaran 15 menit.',
+        );
+  }
+
   Future<void> _confirmAndCancel(String reservationId) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -154,11 +203,11 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
+            onPressed: () => dialogContext.safePop(false),
             child: const Text('Kembali'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
+            onPressed: () => dialogContext.safePop(true),
             child: const Text('Ya, Batalkan'),
           ),
         ],
@@ -200,14 +249,12 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<({int branchIndex, int count})>(tabReselectProvider, (_, next) {
-      if (next.branchIndex == 2) _scrollToTop();
-    });
-
     final colorScheme = Theme.of(context).colorScheme;
     final permissions = ref.watch(currentPermissionProvider);
-    final claims = ref.watch(currentClaimsProvider);
-    final role = claims?.role ?? AppRole.consumer;
+    final claimsInfo = ref.watch(
+      currentClaimsProvider.select((c) => (subject: c?.subject, role: c?.role)),
+    );
+    final role = claimsInfo.role ?? AppRole.consumer;
     final isVolunteer = role == AppRole.volunteer;
     final isPartner = permissions.contains(Permission.validatePickupPin);
     final isRecipient = role == AppRole.verifiedRecipient;
@@ -220,6 +267,12 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
 
     final showDistribution =
         isVolunteer || activeView == _ReservationView.distribution;
+
+    ref.listen<({int branchIndex, int count})>(tabReselectProvider, (_, next) {
+      if (next.branchIndex == 2) {
+        _scrollToTop(showDistribution: showDistribution);
+      }
+    });
 
     final isLoading = showDistribution
         ? ref.watch(distributionNotifierProvider.select((s) => s.isLoading))
@@ -238,9 +291,6 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
 
     var visibleTasks = const <DistributionTask>[];
     var visibleReservations = const <Reservation>[];
-    var partnerNameByListingId = const <String, String>{};
-    var totalForCurrentTab = 0;
-    var activeForCurrentTab = 0;
 
     if (showDistribution) {
       final allTasks = ref.watch(
@@ -249,38 +299,19 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
       final roleTasks = _filterTasks(
         allTasks,
         role: role,
-        userId: claims?.subject,
+        userId: claimsInfo.subject,
         volunteerView: _volunteerView,
       );
-      totalForCurrentTab = roleTasks.length;
-      activeForCurrentTab = roleTasks
-          .where(
-            (t) =>
-                t.status == DistributionStatus.open ||
-                t.status == DistributionStatus.accepted ||
-                t.status == DistributionStatus.pickedUp,
-          )
-          .length;
-      final statusFilteredTasks = switch (_statusFilter) {
-        _ActivityStatusFilter.all => roleTasks,
-        _ActivityStatusFilter.active =>
-          roleTasks
-              .where(
-                (t) =>
-                    t.status == DistributionStatus.open ||
-                    t.status == DistributionStatus.accepted ||
-                    t.status == DistributionStatus.pickedUp,
-              )
-              .toList(growable: false),
-        _ActivityStatusFilter.history =>
-          roleTasks
-              .where(
-                (t) =>
-                    t.status == DistributionStatus.delivered ||
-                    t.status == DistributionStatus.cancelled,
-              )
-              .toList(growable: false),
-      };
+      final statusFilteredTasks = <DistributionTask>[];
+      for (final task in roleTasks) {
+        final isActive = _isActiveDistribution(task.status);
+        final matchesFilter = switch (_statusFilter) {
+          _ActivityStatusFilter.all => true,
+          _ActivityStatusFilter.active => isActive,
+          _ActivityStatusFilter.history => !isActive,
+        };
+        if (matchesFilter) statusFilteredTasks.add(task);
+      }
       visibleTasks = query.isEmpty
           ? statusFilteredTasks
           : statusFilteredTasks
@@ -294,41 +325,23 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                 .toList(growable: false);
     } else {
       final items = ref.watch(
-        reservationNotifierProvider.select((s) => s.items),
+        reservationNotifierProvider.select(
+          (s) => activeView == _ReservationView.incoming
+              ? s.partnerItems
+              : s.myItems,
+        ),
       );
-      final listings = ref.watch(
-        listingNotifierProvider.select((s) => s.items),
-      );
-      partnerNameByListingId = {
-        for (final item in listings) item.id: item.partnerName,
-      };
-      final now = ref.read(clockProvider)();
-      totalForCurrentTab = items.length;
-      activeForCurrentTab = items.where((r) {
-        final st = r.effectiveStatus(now: now);
-        return st == ReservationStatus.pendingPayment ||
-            st == ReservationStatus.confirmed;
-      }).length;
-      final statusFilteredReservations = switch (_statusFilter) {
-        _ActivityStatusFilter.all => items,
-        _ActivityStatusFilter.active =>
-          items
-              .where((r) {
-                final st = r.effectiveStatus(now: now);
-                return st == ReservationStatus.pendingPayment ||
-                    st == ReservationStatus.confirmed;
-              })
-              .toList(growable: false),
-        _ActivityStatusFilter.history =>
-          items
-              .where((r) {
-                final st = r.effectiveStatus(now: now);
-                return st == ReservationStatus.completed ||
-                    st == ReservationStatus.cancelled ||
-                    st == ReservationStatus.expired;
-              })
-              .toList(growable: false),
-      };
+      final now = ref.watch(clockProvider)();
+      final statusFilteredReservations = <Reservation>[];
+      for (final item in items) {
+        final isActive = _isActiveReservation(item.effectiveStatus(now: now));
+        final matchesFilter = switch (_statusFilter) {
+          _ActivityStatusFilter.all => true,
+          _ActivityStatusFilter.active => isActive,
+          _ActivityStatusFilter.history => !isActive,
+        };
+        if (matchesFilter) statusFilteredReservations.add(item);
+      }
       visibleReservations = query.isEmpty
           ? statusFilteredReservations
           : statusFilteredReservations
@@ -339,20 +352,71 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                 )
                 .toList(growable: false);
     }
-    final showSearchBar = totalForCurrentTab > 1 || query.isNotEmpty;
+    final activeFilterCount = _statusFilter != _ActivityStatusFilter.all
+        ? 1
+        : 0;
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
       appBar: AppBar(
         backgroundColor: colorScheme.surface,
         title: Text(isVolunteer ? 'Distribusi Relawan' : 'Reservasi & PIN'),
+        actions: [
+          IconButton(
+            key: const Key('reservations_refresh_button'),
+            tooltip: 'Muat ulang',
+            onPressed: isLoading
+                ? null
+                : () => _refresh(
+                    isPartner: isPartner,
+                    isVolunteer: isVolunteer,
+                    activeView: activeView,
+                  ),
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+          IconButton(
+            key: const Key('reservations_search_toggle_button'),
+            tooltip: _showSearch ? 'Tutup pencarian' : 'Cari reservasi',
+            onPressed: () {
+              setState(() {
+                _showSearch = !_showSearch;
+                if (!_showSearch) {
+                  _searchController.clear();
+                  _searchQuery = '';
+                }
+              });
+            },
+            icon: Icon(
+              _showSearch ? Icons.search_off_rounded : Icons.search_rounded,
+            ),
+          ),
+          IconButton(
+            key: const Key('reservations_filter_button'),
+            tooltip: 'Filter Status',
+            onPressed: () => _showFilterSheet(
+              context: context,
+              isVolunteer: isVolunteer,
+              activeView: activeView,
+              role: role,
+              userId: claimsInfo.subject,
+            ),
+            icon: Badge(
+              isLabelVisible: activeFilterCount > 0,
+              label: Text('$activeFilterCount'),
+              child: const Icon(Icons.tune_rounded),
+            ),
+          ),
+        ],
       ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 960),
           child: Column(
             children: [
-              if (failureMessage != null)
+              if (failureMessage != null &&
+                  (showDistribution
+                      ? visibleTasks.isEmpty
+                      : visibleReservations.isEmpty))
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     AppSpacing.lg,
@@ -369,120 +433,7 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                     ),
                   ),
                 ),
-              if (isVolunteer)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.sm,
-                    AppSpacing.lg,
-                    AppSpacing.xs,
-                  ),
-                  child: SegmentedButton<_VolunteerView>(
-                    key: const Key('volunteer_view_segmented'),
-                    segments: const [
-                      ButtonSegment(
-                        value: _VolunteerView.available,
-                        label: Text('Tugas Tersedia'),
-                        icon: Icon(Icons.local_shipping_outlined, size: 18),
-                      ),
-                      ButtonSegment(
-                        value: _VolunteerView.mine,
-                        label: Text('Tugas Saya'),
-                        icon: Icon(
-                          Icons.assignment_turned_in_outlined,
-                          size: 18,
-                        ),
-                      ),
-                    ],
-                    selected: {_volunteerView},
-                    onSelectionChanged: (selected) {
-                      setState(() => _volunteerView = selected.first);
-                      unawaited(
-                        ref
-                            .read(distributionNotifierProvider.notifier)
-                            .loadTasks(),
-                      );
-                    },
-                  ),
-                )
-              else if (isPartner)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.sm,
-                    AppSpacing.lg,
-                    AppSpacing.xs,
-                  ),
-                  child: SegmentedButton<_ReservationView>(
-                    key: const Key('reservations_view_segmented'),
-                    segments: const [
-                      ButtonSegment(
-                        value: _ReservationView.incoming,
-                        label: Text('Masuk'),
-                        icon: Icon(Icons.storefront_outlined, size: 18),
-                      ),
-                      ButtonSegment(
-                        value: _ReservationView.distribution,
-                        label: Text('Distribusi'),
-                        icon: Icon(Icons.local_shipping_outlined, size: 18),
-                      ),
-                      ButtonSegment(
-                        value: _ReservationView.mine,
-                        label: Text('Saya'),
-                        icon: Icon(Icons.receipt_long_outlined, size: 18),
-                      ),
-                    ],
-                    selected: {activeView},
-                    onSelectionChanged: (selected) {
-                      final next = selected.first;
-                      setState(() => _view = next);
-                      unawaited(
-                        _refresh(
-                          isPartner: isPartner,
-                          isVolunteer: isVolunteer,
-                          activeView: next,
-                        ),
-                      );
-                    },
-                  ),
-                )
-              else if (isRecipient)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.sm,
-                    AppSpacing.lg,
-                    AppSpacing.xs,
-                  ),
-                  child: SegmentedButton<_ReservationView>(
-                    key: const Key('recipient_view_segmented'),
-                    segments: const [
-                      ButtonSegment(
-                        value: _ReservationView.mine,
-                        label: Text('Reservasi Saya'),
-                        icon: Icon(Icons.receipt_long_outlined, size: 18),
-                      ),
-                      ButtonSegment(
-                        value: _ReservationView.distribution,
-                        label: Text('Antar Relawan'),
-                        icon: Icon(Icons.local_shipping_outlined, size: 18),
-                      ),
-                    ],
-                    selected: {activeView},
-                    onSelectionChanged: (selected) {
-                      final next = selected.first;
-                      setState(() => _view = next);
-                      unawaited(
-                        _refresh(
-                          isPartner: isPartner,
-                          isVolunteer: isVolunteer,
-                          activeView: next,
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              if (totalForCurrentTab > 0)
+              if (isVolunteer || isPartner || isRecipient)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     AppSpacing.lg,
@@ -490,43 +441,137 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                     AppSpacing.lg,
                     0,
                   ),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Wrap(
-                      spacing: AppSpacing.xs,
-                      runSpacing: AppSpacing.xs,
-                      children: [
-                        ChoiceChip(
-                          key: const Key('reservations_filter_all'),
-                          label: const Text('Semua'),
-                          selected: _statusFilter == _ActivityStatusFilter.all,
-                          onSelected: (_) => setState(
-                            () => _statusFilter = _ActivityStatusFilter.all,
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: isVolunteer
+                        ? SegmentedButton<_VolunteerView>(
+                            key: const Key('volunteer_view_segmented'),
+                            segments: const [
+                              ButtonSegment(
+                                value: _VolunteerView.available,
+                                label: Text('Tugas Tersedia'),
+                                icon: Icon(
+                                  Icons.local_shipping_outlined,
+                                  size: 18,
+                                ),
+                              ),
+                              ButtonSegment(
+                                value: _VolunteerView.mine,
+                                label: Text('Tugas Saya'),
+                                icon: Icon(
+                                  Icons.assignment_turned_in_outlined,
+                                  size: 18,
+                                ),
+                              ),
+                            ],
+                            selected: {_volunteerView},
+                            onSelectionChanged: (selected) {
+                              setState(() => _volunteerView = selected.first);
+                              unawaited(
+                                ref
+                                    .read(distributionNotifierProvider.notifier)
+                                    .loadTasks(),
+                              );
+                            },
+                          )
+                        : isPartner
+                        ? SegmentedButton<_ReservationView>(
+                            key: const Key('reservations_view_segmented'),
+                            segments: const [
+                              ButtonSegment(
+                                value: _ReservationView.incoming,
+                                label: Text('Masuk'),
+                                icon: Icon(Icons.storefront_outlined, size: 18),
+                              ),
+                              ButtonSegment(
+                                value: _ReservationView.distribution,
+                                label: Text('Distribusi'),
+                                icon: Icon(
+                                  Icons.local_shipping_outlined,
+                                  size: 18,
+                                ),
+                              ),
+                              ButtonSegment(
+                                value: _ReservationView.mine,
+                                label: Text('Saya'),
+                                icon: Icon(
+                                  Icons.receipt_long_outlined,
+                                  size: 18,
+                                ),
+                              ),
+                            ],
+                            selected: {activeView},
+                            onSelectionChanged: (selected) {
+                              final next = selected.first;
+                              setState(() => _view = next);
+                              unawaited(
+                                _refresh(
+                                  isPartner: isPartner,
+                                  isVolunteer: isVolunteer,
+                                  activeView: next,
+                                ),
+                              );
+                            },
+                          )
+                        : SegmentedButton<_ReservationView>(
+                            key: const Key('recipient_view_segmented'),
+                            segments: const [
+                              ButtonSegment(
+                                value: _ReservationView.mine,
+                                label: Text('Reservasi Saya'),
+                                icon: Icon(
+                                  Icons.receipt_long_outlined,
+                                  size: 18,
+                                ),
+                              ),
+                              ButtonSegment(
+                                value: _ReservationView.distribution,
+                                label: Text('Antar Relawan'),
+                                icon: Icon(
+                                  Icons.local_shipping_outlined,
+                                  size: 18,
+                                ),
+                              ),
+                            ],
+                            selected: {activeView},
+                            onSelectionChanged: (selected) {
+                              final next = selected.first;
+                              setState(() => _view = next);
+                              unawaited(
+                                _refresh(
+                                  isPartner: isPartner,
+                                  isVolunteer: isVolunteer,
+                                  activeView: next,
+                                ),
+                              );
+                            },
                           ),
-                        ),
-                        ChoiceChip(
-                          key: const Key('reservations_filter_active'),
-                          label: Text('Aktif ($activeForCurrentTab)'),
-                          selected:
-                              _statusFilter == _ActivityStatusFilter.active,
-                          onSelected: (_) => setState(
-                            () => _statusFilter = _ActivityStatusFilter.active,
-                          ),
-                        ),
-                        ChoiceChip(
-                          key: const Key('reservations_filter_history'),
-                          label: const Text('Selesai'),
-                          selected:
-                              _statusFilter == _ActivityStatusFilter.history,
-                          onSelected: (_) => setState(
-                            () => _statusFilter = _ActivityStatusFilter.history,
-                          ),
-                        ),
-                      ],
+                  ),
+                ),
+              if (_statusFilter != _ActivityStatusFilter.all)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.lg,
+                      AppSpacing.xs,
+                      AppSpacing.lg,
+                      0,
+                    ),
+                    child: InputChip(
+                      key: const Key('reservations_active_status_chip'),
+                      label: Text(
+                        _statusFilter == _ActivityStatusFilter.active
+                            ? 'Status: Aktif'
+                            : 'Status: Selesai',
+                      ),
+                      onDeleted: () => setState(
+                        () => _statusFilter = _ActivityStatusFilter.all,
+                      ),
                     ),
                   ),
                 ),
-              if (showSearchBar)
+              if (_showSearch)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     AppSpacing.lg,
@@ -537,6 +582,7 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                   child: TextField(
                     key: const Key('reservations_search_field'),
                     controller: _searchController,
+                    autofocus: true,
                     onChanged: (v) => setState(() => _searchQuery = v),
                     decoration: InputDecoration(
                       isDense: true,
@@ -565,7 +611,7 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                         isVolunteer: isVolunteer,
                         isPartner: isPartner,
                         role: role,
-                        userId: claims?.subject,
+                        userId: claimsInfo.subject,
                         permissions: permissions,
                         feedbackItems: feedbackItems,
                       )
@@ -574,11 +620,10 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                         isLoading: isLoading,
                         isPartner: isPartner,
                         activeView: activeView,
-                        claimsUserId: claims?.subject,
+                        claimsUserId: claimsInfo.subject,
                         role: role,
                         permissions: permissions,
                         feedbackItems: feedbackItems,
-                        partnerNameByListingId: partnerNameByListingId,
                       ),
               ),
             ],
@@ -601,6 +646,12 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
     final canActAsVolunteer = permissions.contains(
       Permission.manageDistribution,
     );
+    final ratedTargetIds = userId == null
+        ? const <String>{}
+        : <String>{
+            for (final f in feedbackItems)
+              if (f.authorId == userId) f.targetId,
+          };
 
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 220),
@@ -613,24 +664,40 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
               itemBuilder: (_, _) => const AppSkeletonCard(),
             )
           : tasks.isEmpty
-          ? AppEmptyState(
-              key: const ValueKey('distribution_empty'),
-              icon: Icons.local_shipping_outlined,
-              title: isVolunteer && _volunteerView == _VolunteerView.available
-                  ? 'Belum Ada Tugas Distribusi'
-                  : 'Belum Ada Pengantaran Relawan',
-              subtitle: isVolunteer
-                  ? 'Tugas distribusi dari mitra ke panti terverifikasi akan '
-                        'muncul di sini.'
-                  : 'Alokasikan porsi relawan saat unggah stok atau pada '
-                        'listing aktif di Beranda.',
+          ? RefreshIndicator(
+              key: const ValueKey('distribution_empty_refresh'),
+              onRefresh: () =>
+                  ref.read(distributionNotifierProvider.notifier).loadTasks(),
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: [
+                  SizedBox(
+                    height: 420,
+                    child: AppEmptyState(
+                      key: const ValueKey('distribution_empty'),
+                      icon: Icons.local_shipping_outlined,
+                      title:
+                          isVolunteer &&
+                              _volunteerView == _VolunteerView.available
+                          ? 'Belum Ada Tugas Distribusi'
+                          : 'Belum Ada Pengantaran Relawan',
+                      subtitle: isVolunteer
+                          ? 'Tugas distribusi dari mitra ke panti '
+                                'terverifikasi akan muncul di sini.'
+                          : 'Alokasikan porsi relawan saat unggah stok atau '
+                                'pada listing aktif di Beranda.',
+                    ),
+                  ),
+                ],
+              ),
             )
           : RefreshIndicator(
               key: const ValueKey('distribution_list'),
               onRefresh: () =>
                   ref.read(distributionNotifierProvider.notifier).loadTasks(),
               child: ListView.separated(
-                controller: _scrollController,
+                controller: _distributionScrollController,
+                physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(AppSpacing.lg),
                 itemCount: tasks.length,
                 separatorBuilder: (_, _) =>
@@ -646,22 +713,17 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                       isPartner && userId != null && task.partnerId == userId;
                   final isRecipientOwner =
                       userId != null && task.recipientId == userId;
-                  final isAdmin = role == AppRole.admin;
                   final hasRated =
-                      userId != null &&
-                      feedbackItems.any(
-                        (f) => f.targetId == task.id && f.authorId == userId,
-                      );
+                      task.reviewId != null || ratedTargetIds.contains(task.id);
 
                   return DistributionTaskCard(
                     task: task,
                     isBusy: isLoading,
-                    showPickupPin: isOwnerPartner || isAdmin,
-                    showDeliveryPin: isRecipientOwner || isAdmin,
                     hasRated: hasRated,
                     onRate:
                         isRecipientOwner &&
-                            task.status == DistributionStatus.delivered &&
+                            (task.status == DistributionStatus.delivered ||
+                                task.status == DistributionStatus.cancelled) &&
                             !hasRated
                         ? () => showAppBottomSheet<void>(
                             context: context,
@@ -671,12 +733,10 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                               partnerId: task.partnerId,
                               partnerName: task.partnerName,
                               itemTitle: task.listingTitle,
+                              source: ReviewSource.distribution,
                             ),
                           )
                         : null,
-                    onPinCopied: () => ref
-                        .read(snackbarServiceProvider)
-                        .showInfo('Kode PIN disalin.'),
                     onOrderCodeCopied: () => ref
                         .read(snackbarServiceProvider)
                         .showInfo('Kode #${task.orderCode} disalin.'),
@@ -688,7 +748,8 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                             task.status == DistributionStatus.open
                         ? () => _runDistributionAction(
                             () => notifier.acceptTask(task.id),
-                            'Tugas distribusi diambil. Minta PIN Pickup ke '
+                            'Tugas distribusi #${task.orderCode} diambil. '
+                            'Tunjukkan kode pesanan saat jemput di '
                             '${task.partnerName}.',
                           )
                         : null,
@@ -697,8 +758,8 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                             task.status == DistributionStatus.open
                         ? () => _runDistributionAction(
                             () => notifier.claimSelfPickup(task.id),
-                            'Diambil sendiri (#${task.orderCode}). Minta PIN '
-                            'Pickup dari kasir ${task.partnerName}.',
+                            'Diambil sendiri (#${task.orderCode}). Tunjukkan '
+                            'kode pesanan ke kasir ${task.partnerName}.',
                           )
                         : null,
                     onCompleteSelfPickup:
@@ -770,8 +831,13 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
     required AppRole role,
     required Set<Permission> permissions,
     required List<FoodSafetyFeedback> feedbackItems,
-    required Map<String, String> partnerNameByListingId,
   }) {
+    final ratedTargetIds = claimsUserId == null
+        ? const <String>{}
+        : <String>{
+            for (final f in feedbackItems)
+              if (f.authorId == claimsUserId) f.targetId,
+          };
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 220),
       child: isLoading && items.isEmpty
@@ -783,17 +849,35 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
               itemBuilder: (_, _) => const AppSkeletonCard(),
             )
           : items.isEmpty
-          ? AppEmptyState(
-              key: const ValueKey('reservations_empty'),
-              icon: Icons.receipt_long_outlined,
-              title: isPartner && activeView == _ReservationView.incoming
-                  ? 'Belum Ada Pesanan Masuk'
-                  : 'Belum Ada Reservasi',
-              subtitle: isPartner && activeView == _ReservationView.incoming
-                  ? 'Pesanan pelanggan untuk gerai Anda akan muncul di sini '
-                        'untuk validasi PIN.'
-                  : 'Pesan paket diskon atau klaim donasi di Beranda untuk '
-                        'mendapatkan kode PIN.',
+          ? RefreshIndicator(
+              key: const ValueKey('reservations_empty_refresh'),
+              onRefresh: () => _refresh(
+                isPartner: isPartner,
+                isVolunteer: false,
+                activeView: activeView,
+              ),
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: [
+                  SizedBox(
+                    height: 420,
+                    child: AppEmptyState(
+                      key: const ValueKey('reservations_empty'),
+                      icon: Icons.receipt_long_outlined,
+                      title:
+                          isPartner && activeView == _ReservationView.incoming
+                          ? 'Belum Ada Pesanan Masuk'
+                          : 'Belum Ada Reservasi',
+                      subtitle:
+                          isPartner && activeView == _ReservationView.incoming
+                          ? 'Pesanan pelanggan untuk gerai Anda akan muncul '
+                                'di sini untuk validasi PIN.'
+                          : 'Pesan paket diskon atau klaim donasi di Beranda '
+                                'untuk mendapatkan kode PIN.',
+                    ),
+                  ),
+                ],
+              ),
             )
           : RefreshIndicator(
               key: const ValueKey('reservations_list'),
@@ -803,14 +887,15 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                 activeView: activeView,
               ),
               child: ListView.separated(
-                controller: _scrollController,
+                controller: _reservationScrollController,
+                physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(AppSpacing.lg),
                 itemCount: items.length,
                 separatorBuilder: (_, _) =>
                     const SizedBox(height: AppSpacing.md),
                 itemBuilder: (context, index) {
                   final item = items[index];
-                  final now = ref.read(clockProvider)();
+                  final now = ref.watch(clockProvider)();
                   final status = item.effectiveStatus(now: now);
                   final canValidate =
                       status == ReservationStatus.confirmed &&
@@ -822,35 +907,48 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                       );
 
                   final hasRated =
-                      claimsUserId != null &&
-                      feedbackItems.any(
-                        (f) =>
-                            f.targetId == item.id && f.authorId == claimsUserId,
-                      );
-                  final partnerName =
-                      partnerNameByListingId[item.listingId] ??
-                      item.listingTitle;
+                      item.reviewId != null || ratedTargetIds.contains(item.id);
+                  final isCustomerOwner = item.customerId == claimsUserId;
+                  final cancelledByPartner =
+                      status == ReservationStatus.cancelled &&
+                      item.cancelledById != null &&
+                      item.cancelledById == item.partnerId;
 
                   return ReservationCard(
                     reservation: item,
                     now: now,
                     isBusy: isLoading,
-                    showPickupPin: item.customerId == claimsUserId,
+                    showPickupPin: isCustomerOwner,
                     hasRated: hasRated,
                     onRate:
-                        item.customerId == claimsUserId &&
-                            status == ReservationStatus.completed &&
+                        isCustomerOwner &&
+                            (status == ReservationStatus.completed ||
+                                cancelledByPartner) &&
                             !hasRated
-                        ? () => showAppBottomSheet<void>(
-                            context: context,
-                            builder: (_) => SubmitFeedbackSheet(
-                              targetId: item.id,
-                              orderCode: item.orderCode,
-                              partnerId: item.partnerId,
-                              partnerName: partnerName,
-                              itemTitle: item.listingTitle,
-                            ),
-                          )
+                        ? () {
+                            final listings = ref
+                                .read(listingNotifierProvider)
+                                .items;
+                            var partnerName = 'Mitra Surplus Share';
+                            for (final listing in listings) {
+                              if (listing.id == item.listingId) {
+                                partnerName = listing.partnerName;
+                                break;
+                              }
+                            }
+                            unawaited(
+                              showAppBottomSheet<void>(
+                                context: context,
+                                builder: (_) => SubmitFeedbackSheet(
+                                  targetId: item.id,
+                                  orderCode: item.orderCode,
+                                  partnerId: item.partnerId,
+                                  partnerName: partnerName,
+                                  itemTitle: item.listingTitle,
+                                ),
+                              ),
+                            );
+                          }
                         : null,
                     onPinCopied: () => ref
                         .read(snackbarServiceProvider)
@@ -858,8 +956,15 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                     onOrderCodeCopied: () => ref
                         .read(snackbarServiceProvider)
                         .showInfo('Kode #${item.orderCode} disalin.'),
-                    onConfirmPayment: status == ReservationStatus.pendingPayment
+                    onConfirmPayment:
+                        isCustomerOwner &&
+                            status == ReservationStatus.pendingPayment
                         ? () => _confirmPayment(item.id)
+                        : null,
+                    onPaymentExpired:
+                        isCustomerOwner &&
+                            status == ReservationStatus.pendingPayment
+                        ? () => unawaited(_handlePaymentTimeout(item.orderCode))
                         : null,
                     onCancel: item.canCancel(now: now)
                         ? () => _confirmAndCancel(item.id)
@@ -909,4 +1014,150 @@ List<DistributionTask> _filterTasks(
         .toList(growable: false);
   }
   return tasks;
+}
+
+/// Reactive status filter bottom sheet for [ReservationsScreen].
+/// Watches live reservation/distribution state so the `Aktif (N)` badge
+/// stays accurate in real time.
+class _ReservationsFilterSheet extends ConsumerStatefulWidget {
+  const new({
+    required this.isVolunteer,
+    required this.activeView,
+    required this.volunteerView,
+    required this.role,
+    required this.userId,
+    required this.initialStatusFilter,
+    required this.onStatusFilterChanged,
+    required this.onReset,
+  });
+
+  final bool isVolunteer;
+  final _ReservationView activeView;
+  final _VolunteerView volunteerView;
+  final AppRole role;
+  final String? userId;
+  final _ActivityStatusFilter initialStatusFilter;
+  final ValueChanged<_ActivityStatusFilter> onStatusFilterChanged;
+  final VoidCallback onReset;
+
+  @override
+  ConsumerState<_ReservationsFilterSheet> createState() =>
+      _ReservationsFilterSheetState();
+}
+
+class _ReservationsFilterSheetState
+    extends ConsumerState<_ReservationsFilterSheet> {
+  late _ActivityStatusFilter _statusFilter = widget.initialStatusFilter;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
+    final hasCustomFilter = _statusFilter != _ActivityStatusFilter.all;
+
+    final showDistribution =
+        widget.isVolunteer ||
+        widget.activeView == _ReservationView.distribution;
+    final int activeCount;
+    if (showDistribution) {
+      final allTasks = ref.watch(
+        distributionNotifierProvider.select((s) => s.tasks),
+      );
+      final roleTasks = _filterTasks(
+        allTasks,
+        role: widget.role,
+        userId: widget.userId,
+        volunteerView: widget.volunteerView,
+      );
+      activeCount = roleTasks
+          .where(
+            (t) => _ReservationsScreenState._isActiveDistribution(t.status),
+          )
+          .length;
+    } else {
+      final items = ref.watch(
+        reservationNotifierProvider.select(
+          (s) => widget.activeView == _ReservationView.incoming
+              ? s.partnerItems
+              : s.myItems,
+        ),
+      );
+      final now = ref.watch(clockProvider)();
+      activeCount = items
+          .where(
+            (r) => _ReservationsScreenState._isActiveReservation(
+              r.effectiveStatus(now: now),
+            ),
+          )
+          .length;
+    }
+
+    return AppBottomSheetScaffold(
+      title: 'Filter Status',
+      trailing: TextButton(
+        key: const Key('reservations_filter_reset'),
+        onPressed: hasCustomFilter
+            ? () {
+                setState(() => _statusFilter = _ActivityStatusFilter.all);
+                widget.onReset();
+              }
+            : null,
+        child: const Text('Reset'),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Status',
+            style: textTheme.labelLarge?.copyWith(
+              color: colorScheme.onSurface,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              ChoiceChip(
+                key: const Key('reservations_filter_all'),
+                label: const Text('Semua'),
+                selected: _statusFilter == _ActivityStatusFilter.all,
+                onSelected: (_) {
+                  setState(() => _statusFilter = _ActivityStatusFilter.all);
+                  widget.onStatusFilterChanged(_ActivityStatusFilter.all);
+                },
+              ),
+              ChoiceChip(
+                key: const Key('reservations_filter_active'),
+                label: Text('Aktif ($activeCount)'),
+                selected: _statusFilter == _ActivityStatusFilter.active,
+                onSelected: (_) {
+                  setState(() => _statusFilter = _ActivityStatusFilter.active);
+                  widget.onStatusFilterChanged(_ActivityStatusFilter.active);
+                },
+              ),
+              ChoiceChip(
+                key: const Key('reservations_filter_history'),
+                label: const Text('Selesai'),
+                selected: _statusFilter == _ActivityStatusFilter.history,
+                onSelected: (_) {
+                  setState(() => _statusFilter = _ActivityStatusFilter.history);
+                  widget.onStatusFilterChanged(_ActivityStatusFilter.history);
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          FilledButton(
+            key: const Key('reservations_filter_apply'),
+            onPressed: () => context.safePop(),
+            child: const Text('Terapkan Filter'),
+          ),
+        ],
+      ),
+    );
+  }
 }

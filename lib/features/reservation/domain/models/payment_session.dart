@@ -13,14 +13,25 @@ class PaymentSession {
 
   factory fromJson(Map<String, dynamic> json) {
     final rawMethod = json['method'] as String? ?? '';
-    final checkoutUrl = Uri.parse(
-      (json['paymentUrl'] ?? json['checkout_url'] ?? json['checkoutUrl'])
-          as String,
-    );
-    if (checkoutUrl.scheme != 'https' || checkoutUrl.host.isEmpty) {
+    final rawUrl =
+        json['paymentUrl'] ?? json['checkout_url'] ?? json['checkoutUrl'];
+    if (rawUrl is! String || rawUrl.trim().isEmpty) {
+      throw const FormatException('URL pembayaran tidak tersedia.');
+    }
+    final checkoutUrl = Uri.tryParse(rawUrl.trim());
+    if (checkoutUrl == null ||
+        checkoutUrl.scheme != 'https' ||
+        checkoutUrl.host.isEmpty) {
       throw const FormatException(
         'URL pembayaran tidak aman; wajib menggunakan HTTPS.',
       );
+    }
+    final rawExpires = json['expires_at'] ?? json['expiresAt'];
+    final expiresAt = rawExpires is String
+        ? DateTime.tryParse(rawExpires)?.toUtc()
+        : null;
+    if (expiresAt == null) {
+      throw const FormatException('Waktu kedaluwarsa pembayaran tidak valid.');
     }
     return PaymentSession(
       sessionId:
@@ -31,9 +42,7 @@ class PaymentSession {
         orElse: () => PaymentMethod.qris,
       ),
       amount: (json['amount'] as num?)?.toInt() ?? 0,
-      expiresAt: DateTime.parse(
-        (json['expires_at'] ?? json['expiresAt']) as String,
-      ).toUtc(),
+      expiresAt: expiresAt,
     );
   }
 

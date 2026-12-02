@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:surplus_share/core/network/api_endpoints.dart';
 import 'package:surplus_share/core/network/api_response_parser.dart';
+import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/features/kyc/data/kyc_repository.dart';
 import 'package:surplus_share/features/kyc/domain/models/daily_donation_quota.dart';
 import 'package:surplus_share/features/kyc/domain/models/kyc_application.dart';
@@ -21,18 +22,26 @@ class RemoteKycRepository implements KycRepository {
     try {
       final response = await _dio.get<dynamic>(ApiEndpoints.myKyc);
       final raw = response.data;
+      KycApplication? app;
       if (raw is Map && raw.containsKey('items')) {
         final list = ApiResponseParser.unwrapList(raw);
         if (list.isEmpty) return right(null);
-        return right(KycApplication.fromJson(list.first));
+        app = KycApplication.fromJson(list.first);
+      } else {
+        final map = ApiResponseParser.unwrapNullableMap(raw);
+        app = map == null ? null : KycApplication.fromJson(map);
       }
-      final map = ApiResponseParser.unwrapNullableMap(raw);
-      return right(map == null ? null : KycApplication.fromJson(map));
+      if (app == null) return right(null);
+      return right(await _hydrateDocuments(app));
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) return right(null);
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(KycValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const KycValidationFailure(
+          'Gagal memproses data verifikasi KYC. Silakan coba lagi.',
+        ),
+      );
     }
   }
 
@@ -45,15 +54,21 @@ class RemoteKycRepository implements KycRepository {
         queryParameters: const <String, dynamic>{'status': 'pending'},
       );
       final rawList = ApiResponseParser.unwrapList(response.data);
-      return right(
-        List<KycApplication>.unmodifiable([
-          for (final json in rawList) KycApplication.fromJson(json),
-        ]),
-      );
+      final parsed = [
+        for (final json in rawList) KycApplication.fromJson(json),
+      ];
+      final hydrated = await Future.wait([
+        for (final app in parsed) _hydrateDocuments(app),
+      ]);
+      return right(List<KycApplication>.unmodifiable(hydrated));
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(KycValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const KycValidationFailure(
+          'Gagal memproses data verifikasi KYC. Silakan coba lagi.',
+        ),
+      );
     }
   }
 
@@ -62,32 +77,61 @@ class RemoteKycRepository implements KycRepository {
     SubmitKycInput input,
   ) async {
     try {
-      final response = await _dio.post<dynamic>(
-        ApiEndpoints.kyc,
-        data: <String, dynamic>{'requestedRole': input.requestedRole.name},
-      );
-      final created = KycApplication.fromJson(
-        ApiResponseParser.unwrapMap(response.data),
-      );
-
-      final registeredDocs = <KycDocument>[];
-      for (final doc in input.documents) {
-        final r2Key = (doc.r2Key ?? doc.filePath).trim();
-        if (r2Key.startsWith('kyc/')) {
-          final docResp = await _dio.post<dynamic>(
-            ApiEndpoints.kycDocuments(created.id),
-            data: <String, dynamic>{
-              'docType': doc.type.apiValue,
-              'r2Key': r2Key,
-              'mimeType': doc.mimeType,
-              'sizeBytes': doc.fileSizeBytes,
-            },
-          );
-          registeredDocs.add(
-            KycDocument.fromJson(ApiResponseParser.unwrapMap(docResp.data)),
-          );
+      KycApplication created;
+      try {
+        final response = await _dio.post<dynamic>(
+          ApiEndpoints.kyc,
+          data: <String, dynamic>{
+            'requestedRole': input.requestedRole.backendValue,
+          },
+        );
+        created = KycApplication.fromJson(
+          ApiResponseParser.unwrapMap(response.data),
+        );
+      } on DioException catch (e) {
+        if (e.response?.statusCode != 409) rethrow;
+        // Recover from partial submission where POST /kyc succeeded previously
+        // but a document registration call failed.
+        final existing = await getApplicationForUser(input.userId);
+        final recovered = existing.fold((_) => null, (app) => app);
+        if (recovered == null || recovered.status != KycStatus.pending) {
+          rethrow;
         }
+        created = recovered;
       }
+
+      final existingKeys = <String>{
+        for (final existingDoc in created.documents)
+          (existingDoc.r2Key ?? existingDoc.filePath).trim(),
+      };
+      final pendingDocs = [
+        for (final doc in input.documents)
+          if ((doc.r2Key ?? doc.filePath).trim().startsWith('kyc/') &&
+              !existingKeys.contains((doc.r2Key ?? doc.filePath).trim()))
+            doc,
+      ];
+      final uploadedDocs = await Future.wait([
+        for (final doc in pendingDocs)
+          _dio
+              .post<dynamic>(
+                ApiEndpoints.kycDocuments(created.id),
+                data: <String, dynamic>{
+                  'docType': doc.type.apiValue,
+                  'r2Key': (doc.r2Key ?? doc.filePath).trim(),
+                  'mimeType': doc.mimeType,
+                  'sizeBytes': doc.fileSizeBytes,
+                },
+              )
+              .then(
+                (resp) => KycDocument.fromJson(
+                  ApiResponseParser.unwrapMap(resp.data),
+                ),
+              ),
+      ]);
+      final registeredDocs = <KycDocument>[
+        ...created.documents,
+        ...uploadedDocs,
+      ];
 
       return right(
         registeredDocs.isEmpty
@@ -98,28 +142,12 @@ class RemoteKycRepository implements KycRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(KycValidationFailure(e.toString()));
-    }
-  }
-
-  Future<Either<KycFailure, List<KycDocument>>> getDocuments(
-    String applicationId,
-  ) async {
-    try {
-      final response = await _dio.get<dynamic>(
-        ApiEndpoints.kycDocuments(applicationId),
+    } on Object {
+      return left(
+        const KycValidationFailure(
+          'Gagal memproses data verifikasi KYC. Silakan coba lagi.',
+        ),
       );
-      final rawList = ApiResponseParser.unwrapList(response.data);
-      return right(
-        List<KycDocument>.unmodifiable([
-          for (final json in rawList) KycDocument.fromJson(json),
-        ]),
-      );
-    } on DioException catch (e) {
-      return left(_mapError(e));
-    } on Object catch (e) {
-      return left(KycValidationFailure(e.toString()));
     }
   }
 
@@ -138,8 +166,12 @@ class RemoteKycRepository implements KycRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(KycValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const KycValidationFailure(
+          'Gagal memproses data verifikasi KYC. Silakan coba lagi.',
+        ),
+      );
     }
   }
 
@@ -159,8 +191,28 @@ class RemoteKycRepository implements KycRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(KycValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const KycValidationFailure(
+          'Gagal memproses data verifikasi KYC. Silakan coba lagi.',
+        ),
+      );
+    }
+  }
+
+  Future<KycApplication> _hydrateDocuments(KycApplication app) async {
+    if (app.id.trim().isEmpty) return app;
+    try {
+      final resp = await _dio.get<dynamic>(ApiEndpoints.kycDocuments(app.id));
+      final docs = [
+        for (final json in ApiResponseParser.unwrapList(resp.data))
+          KycDocument.fromJson(json),
+      ];
+      if (docs.isEmpty) return app;
+      return app.copyWith(documents: List<KycDocument>.unmodifiable(docs));
+    } on Object {
+      // Fail-soft so a single document fetch failure never blocks the queue.
+      return app;
     }
   }
 
@@ -178,8 +230,12 @@ class RemoteKycRepository implements KycRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(KycValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const KycValidationFailure(
+          'Gagal memproses data verifikasi KYC. Silakan coba lagi.',
+        ),
+      );
     }
   }
 

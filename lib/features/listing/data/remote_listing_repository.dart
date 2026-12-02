@@ -52,41 +52,12 @@ class RemoteListingRepository implements ListingRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(ListingValidationFailure(e.toString()));
-    }
-  }
-
-  @override
-  Future<Either<ListingFailure, List<SurplusListing>>> getMyListings() async {
-    try {
-      final response = await _dio.get<dynamic>(ApiEndpoints.myListings);
-      final rawList = ApiResponseParser.unwrapList(response.data);
-      return right(
-        List<SurplusListing>.unmodifiable([
-          for (final json in rawList) SurplusListing.fromJson(json),
-        ]),
+    } on Object {
+      return left(
+        const ListingValidationFailure(
+          'Gagal memproses data listing. Silakan coba lagi.',
+        ),
       );
-    } on DioException catch (e) {
-      return left(_mapError(e));
-    } on Object catch (e) {
-      return left(ListingValidationFailure(e.toString()));
-    }
-  }
-
-  @override
-  Future<Either<ListingFailure, SurplusListing>> getListingById(
-    String id,
-  ) async {
-    try {
-      final response = await _dio.get<dynamic>(ApiEndpoints.listingById(id));
-      return right(
-        SurplusListing.fromJson(ApiResponseParser.unwrapMap(response.data)),
-      );
-    } on DioException catch (e) {
-      return left(_mapError(e));
-    } on Object catch (e) {
-      return left(ListingValidationFailure(e.toString()));
     }
   }
 
@@ -103,7 +74,15 @@ class RemoteListingRepository implements ListingRepository {
         input.imageKey,
         input.imageUrl,
       );
+      if (effectiveImageKey == null || effectiveImageKey.isEmpty) {
+        return left(
+          const ListingValidationFailure(
+            'Foto produk wajib diunggah sebelum mempublikasikan stok.',
+          ),
+        );
+      }
       final isDiscount = input.channel == ListingChannel.discount;
+      final encodedNote = safety?.encodeApiNote();
 
       final payload = <String, dynamic>{
         'name': input.title.trim(),
@@ -125,11 +104,8 @@ class RemoteListingRepository implements ListingRepository {
             a.apiValue,
         ],
         'hygienist': safety?.hygieneConfirmed ?? true,
-        if (safety?.storageNote != null &&
-            safety!.storageNote!.trim().isNotEmpty)
-          'note': safety.storageNote!.trim(),
-        if (effectiveImageKey != null && effectiveImageKey.isNotEmpty)
-          'imageKey': effectiveImageKey,
+        'note': ?encodedNote,
+        'imageKey': effectiveImageKey,
       };
 
       final response = await _dio.post<dynamic>(
@@ -141,8 +117,12 @@ class RemoteListingRepository implements ListingRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(ListingValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const ListingValidationFailure(
+          'Gagal memproses data listing. Silakan coba lagi.',
+        ),
+      );
     }
   }
 
@@ -214,6 +194,7 @@ class RemoteListingRepository implements ListingRepository {
         input.imageUrl,
       );
       final isDiscount = input.channel == ListingChannel.discount;
+      final encodedNote = safety?.encodeApiNote();
 
       final payload = <String, dynamic>{
         'title': input.title.trim(),
@@ -231,9 +212,7 @@ class RemoteListingRepository implements ListingRepository {
           'category': safety.category.apiValue,
           'allergens': [for (final a in safety.allergens) a.apiValue],
           'hygienist': safety.hygieneConfirmed,
-          if (safety.storageNote != null &&
-              safety.storageNote!.trim().isNotEmpty)
-            'note': safety.storageNote!.trim(),
+          'note': ?encodedNote,
         },
         if (effectiveImageKey != null && effectiveImageKey.isNotEmpty)
           'imageKey': effectiveImageKey,
@@ -248,8 +227,12 @@ class RemoteListingRepository implements ListingRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(ListingValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const ListingValidationFailure(
+          'Gagal memproses data listing. Silakan coba lagi.',
+        ),
+      );
     }
   }
 
@@ -273,22 +256,40 @@ class RemoteListingRepository implements ListingRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(ListingValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const ListingValidationFailure(
+          'Gagal memproses data listing. Silakan coba lagi.',
+        ),
+      );
     }
   }
 
-  /// Returns a valid R2 object key while rejecting HTTP(S) URLs so editing a
-  /// listing without re-uploading a photo never corrupts `imageKey`.
+  static final RegExp _windowsDrivePathRegex = RegExp(r'^[A-Za-z]:[\\/]');
+
+  /// Returns a valid R2 object key while rejecting HTTP(S) URLs and local
+  /// filesystem paths so listing mutations never send invalid `imageKey`
+  /// values.
   static String? _resolveImageKey(String? imageKey, String? imageUrl) {
     final key = imageKey?.trim();
-    if (key != null && key.isNotEmpty) return key;
+    if (key != null && _isValidR2Key(key)) return key;
     final candidate = imageUrl?.trim();
-    if (candidate == null || candidate.isEmpty) return null;
-    if (candidate.startsWith('http://') || candidate.startsWith('https://')) {
-      return null;
+    if (candidate != null && _isValidR2Key(candidate)) return candidate;
+    return null;
+  }
+
+  static bool _isValidR2Key(String value) {
+    if (value.isEmpty) return false;
+    final lower = value.toLowerCase();
+    if (lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('file://') ||
+        value.startsWith('/') ||
+        value.startsWith(r'\') ||
+        _windowsDrivePathRegex.hasMatch(value)) {
+      return false;
     }
-    return candidate;
+    return true;
   }
 
   ListingFailure _mapError(DioException e) {

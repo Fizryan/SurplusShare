@@ -46,7 +46,7 @@ class ApiConfig {
   }
 
   /// Validates that [baseUrl] is configured and uses HTTPS when required.
-  void validate({bool requireHttps = kReleaseMode}) {
+  void validate({bool requireHttps = !kDebugMode}) {
     if (!isConfigured) {
       throw StateError(
         'API_BASE_URL belum dikonfigurasi. '

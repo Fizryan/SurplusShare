@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
 import 'package:surplus_share/core/shared/widgets/handover_pin_widgets.dart';
@@ -33,12 +34,12 @@ class _PinValidationSheetState extends ConsumerState<PinValidationSheet> {
 
   Future<void> _pasteFromQr() async {
     final res = await HandoverPinFormSection.pasteQrFromClipboard(
-      controller: _pinController,
       expectedOrderCode: widget.orderCode,
     );
     if (!mounted) return;
     final snack = ref.read(snackbarServiceProvider);
-    if (res.ok) {
+    if (res.ok && res.pin != null) {
+      _pinController.text = res.pin!;
       snack.showInfo(res.message);
     } else {
       snack.showError(res.message);
@@ -57,7 +58,7 @@ class _PinValidationSheetState extends ConsumerState<PinValidationSheet> {
     final snack = ref.read(snackbarServiceProvider);
     if (ok) {
       snack.showSuccess('PIN valid! Bukti digital serah terima diterbitkan.');
-      Navigator.of(context).pop();
+      context.safePop();
     } else {
       snack.showError(
         ref.read(reservationNotifierProvider).failure?.message ??

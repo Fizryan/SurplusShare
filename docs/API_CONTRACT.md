@@ -76,10 +76,12 @@ Dokumen ini menjadi **Single Source of Truth (SSOT)** antara aplikasi Flutter (`
 | `GET /listings` | Bearer | Query: `channel`, `category`, `halal`, `allergens`, `hygienist`, `q`, `sort` (`newest`\|`expiring`), `page`, `limit`. Response `{ items, total, page, limit }` (tiap item memuat `partner` & `location`). |
 | `GET /listings/mine` | `donorPartner` | Daftar listing milik mitra di semua status. |
 | `GET /listings/:id` | Bearer | Detail 1 listing. |
-| `POST /listings` | `donorPartner` | Flat camelCase: `name`, `title`, `description`, `channel`, (`promoFormat`, `originalPrice`, `discountedPrice` untuk discount), `remainingQty`, `safeUntil`, `halal`, `category`, `allergens`, `hygienist`, `note?`, `imageKey`. Wajib punya lokasi (`409` jika belum). |
-| `PATCH /listings/:id` | Owner | Update field aktif (tanpa field tak dikenal). |
+| `POST /listings` | `donorPartner` | Flat camelCase (`additionalProperties: false`): `name`, `title`, `description`, `channel`, (`promoFormat`, `originalPrice`, `discountedPrice` untuk discount), `remainingQty`, `safeUntil`, `halal`, `category`, `allergens`, `hygienist`, `note?`, `imageKey` (**wajib**). Wajib punya lokasi (`409` jika belum). |
+| `PATCH /listings/:id` | Owner | Update field aktif (`additionalProperties: false`; `name` & `channel` tidak diterima — gunakan `/convert` untuk ubah ke donasi). |
 | `POST /listings/:id/convert` | Owner | Konversi listing `discount` aktif → `donation`. |
 | `POST /listings/:id/close` | Owner | Menutup listing (`active`/`soldout` → `closed`). |
+
+> **Catatan Kode Sertifikasi Halal MUI**: Selama kolom khusus `halalCertificateCode` belum tersedia pada OpenAPI 3.1.0 (`additionalProperties: false`), klien menyandikan kode sertifikat ke field `note` dengan format `Sertifikat Halal MUI: <kode>` (opsional diikuti `\n<catatan penyimpanan>`) dan mem-parse kembali secara otomatis di `FoodSafetyDeclaration.fromJson` (serta otomatis membaca field `halalCertificateCode` begitu backend menambahkannya).
 
 ---
 
@@ -139,5 +141,8 @@ Dokumen ini menjadi **Single Source of Truth (SSOT)** antara aplikasi Flutter (`
   - `GET /csr/report/export?from=...&to=...` → `application/pdf` binary.
 - **Audit Log (`admin`)**:
   - `GET /audit?actorId=&action=&resource=&page=&limit=` → `{ items, total, page, limit }`.
+- **Manajemen Peran Pengguna (`admin` — Planned / Belum di OpenAPI 3.1.0 Staging)**:
+  - `GET /users?q=` → `{ items: [{ id, name, email, role, kycStatus }] }`.
+  - `PATCH /users/:id/role` (`{ "role": "user" | "verifiedRecipient" | "donorPartner" | "volunteer" | "admin" }`) → objek pengguna terbaru.
 
 > **Fitur Lokal Client-Side (di luar Backend SPEC v1)**: Rating/ulasan keamanan pangan (`FeedbackRepository`) dan sertifikat relawan PDF berjalan lokal di perangkat tanpa memanggil endpoint backend.

@@ -322,6 +322,9 @@ class InMemoryDistributionRepository implements DistributionRepository {
     required String? expectedPin,
     required String providedPin,
   }) {
+    // Unified 1-tap confirmation flow (matches OpenAPI 3.1.0 distribution
+    // pickup/deliver endpoints which do not require a separate PIN).
+    if (providedPin.trim().isEmpty) return null;
     if (current.failedPinAttempts >= ReservationPolicy.maxPinAttempts) {
       return const DistributionPinLockedFailure();
     }

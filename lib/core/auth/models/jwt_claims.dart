@@ -11,22 +11,26 @@ class JwtClaims {
     this.displayName,
     this.email,
     this.photoUrl,
+    this.halalCertNumber,
     this.role = AppRole.consumer,
     this.kycStatus = KycStatus.unverified,
     this.grantedPermissions = const <Permission>{},
     this.revokedPermissions = const <Permission>{},
     this.expiresAt,
+    this.hasAuthoritativeHalalCert = false,
   });
 
   final String? subject;
   final String? displayName;
   final String? email;
   final String? photoUrl;
+  final String? halalCertNumber;
   final AppRole role;
   final KycStatus kycStatus;
   final Set<Permission> grantedPermissions;
   final Set<Permission> revokedPermissions;
   final DateTime? expiresAt;
+  final bool hasAuthoritativeHalalCert;
 
   bool get isExpired => isExpiringSoon(buffer: Duration.zero);
 
@@ -50,8 +54,13 @@ class JwtClaims {
       'name': ?displayName,
       'email': ?email,
       'image': ?photoUrl,
-      'role': role == AppRole.consumer ? 'user' : role.name,
+      'halalCertNumber': ?halalCertNumber,
+      'role': role.backendValue,
       'kycStatus': kycStatus.name,
+      if (grantedPermissions.isNotEmpty)
+        'grantedPermissions': [for (final p in grantedPermissions) p.name],
+      if (revokedPermissions.isNotEmpty)
+        'revokedPermissions': [for (final p in revokedPermissions) p.name],
     },
   };
 
@@ -83,11 +92,15 @@ class JwtClaims {
     final rawName = user['name'];
     final rawEmail = user['email'];
     final rawImage = user['image'] ?? user['picture'];
+    final hasHalalKey =
+        user.containsKey('halalCertNumber') ||
+        user.containsKey('halal_cert_number');
+    final rawHalal = user['halalCertNumber'] ?? user['halal_cert_number'];
     final rawRole = user['role'];
     final rawKyc = user['kycStatus'] ?? user['kyc_status'];
-    final role = _parseRole(rawRole);
+    final role = AppRole.fromBackendValue(rawRole);
     final kycStatus = rawKyc != null
-        ? _parseKycStatus(rawKyc)
+        ? KycStatus.fromBackendValue(rawKyc)
         : (role == AppRole.consumer
               ? KycStatus.unverified
               : KycStatus.approved);
@@ -103,6 +116,13 @@ class JwtClaims {
       expiresAt = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
     }
 
+    final granted = _parsePermissions(
+      user['grantedPermissions'] ?? user['granted_permissions'],
+    );
+    final revoked = _parsePermissions(
+      user['revokedPermissions'] ?? user['revoked_permissions'],
+    );
+
     return JwtClaims(
       subject: rawId is String && rawId.trim().isNotEmpty ? rawId.trim() : null,
       displayName: rawName is String && rawName.trim().isNotEmpty
@@ -114,9 +134,61 @@ class JwtClaims {
       photoUrl: rawImage is String && rawImage.trim().isNotEmpty
           ? rawImage.trim()
           : null,
+      halalCertNumber: rawHalal is String && rawHalal.trim().isNotEmpty
+          ? rawHalal.trim()
+          : null,
+      hasAuthoritativeHalalCert: hasHalalKey,
       role: role,
       kycStatus: kycStatus,
+      grantedPermissions: granted,
+      revokedPermissions: revoked,
       expiresAt: expiresAt,
+    );
+  }
+
+  JwtClaims copyWith({
+    String? halalCertNumber,
+    bool clearHalalCertNumber = false,
+  }) {
+    return JwtClaims(
+      subject: subject,
+      displayName: displayName,
+      email: email,
+      photoUrl: photoUrl,
+      halalCertNumber: clearHalalCertNumber
+          ? null
+          : (halalCertNumber ?? this.halalCertNumber),
+      hasAuthoritativeHalalCert:
+          clearHalalCertNumber ||
+          halalCertNumber != null ||
+          hasAuthoritativeHalalCert,
+      role: role,
+      kycStatus: kycStatus,
+      grantedPermissions: grantedPermissions,
+      revokedPermissions: revokedPermissions,
+      expiresAt: expiresAt,
+    );
+  }
+
+  /// Preserves identity fields and `expiresAt` from [fallback] whenever this
+  /// partial claims snapshot omits them (e.g., `GET /me` / `PATCH /me`).
+  JwtClaims mergeWith(JwtClaims? fallback) {
+    if (fallback == null) return this;
+    return JwtClaims(
+      subject: subject ?? fallback.subject,
+      displayName: displayName ?? fallback.displayName,
+      email: email ?? fallback.email,
+      photoUrl: photoUrl ?? fallback.photoUrl,
+      halalCertNumber: hasAuthoritativeHalalCert
+          ? halalCertNumber
+          : (halalCertNumber ?? fallback.halalCertNumber),
+      hasAuthoritativeHalalCert:
+          hasAuthoritativeHalalCert || fallback.hasAuthoritativeHalalCert,
+      role: role,
+      kycStatus: kycStatus,
+      grantedPermissions: grantedPermissions,
+      revokedPermissions: revokedPermissions,
+      expiresAt: expiresAt ?? fallback.expiresAt,
     );
   }
 
@@ -158,8 +230,8 @@ class JwtClaims {
         photoUrl: rawPicture is String && rawPicture.trim().isNotEmpty
             ? rawPicture.trim()
             : null,
-        role: _parseRole(rawRole),
-        kycStatus: _parseKycStatus(rawKyc),
+        role: AppRole.fromBackendValue(rawRole),
+        kycStatus: KycStatus.fromBackendValue(rawKyc),
         grantedPermissions: Set<Permission>.unmodifiable(
           _parsePermissions(rawGranted),
         ),
@@ -176,25 +248,6 @@ class JwtClaims {
     } on FormatException {
       return null;
     }
-  }
-
-  static AppRole _parseRole(Object? value) {
-    if (value is! String) return AppRole.consumer;
-    final normalized = _normalizeKey(value);
-    if (normalized == 'user') return AppRole.consumer;
-    for (final role in AppRole.values) {
-      if (_normalizeKey(role.name) == normalized) return role;
-    }
-    return AppRole.consumer;
-  }
-
-  static KycStatus _parseKycStatus(Object? value) {
-    if (value is! String) return KycStatus.unverified;
-    final normalized = _normalizeKey(value);
-    for (final status in KycStatus.values) {
-      if (_normalizeKey(status.name) == normalized) return status;
-    }
-    return KycStatus.unverified;
   }
 
   static Set<Permission> _parsePermissions(Object? value) {
@@ -224,6 +277,7 @@ class JwtClaims {
         other.displayName == displayName &&
         other.email == email &&
         other.photoUrl == photoUrl &&
+        other.halalCertNumber == halalCertNumber &&
         other.role == role &&
         other.kycStatus == kycStatus &&
         setEquals(other.grantedPermissions, grantedPermissions) &&
@@ -237,6 +291,7 @@ class JwtClaims {
     displayName,
     email,
     photoUrl,
+    halalCertNumber,
     role,
     kycStatus,
     Object.hashAllUnordered(grantedPermissions),
