@@ -72,9 +72,12 @@ class UpdateListingInput {
         if (discountFormat == null) {
           return 'Format diskon (Flash Sale / Surprise Bag) wajib dipilih.';
         }
-        if (discountedPrice <= 0 || discountedPrice >= originalPrice) {
-          return 'Harga diskon harus lebih besar dari 0 dan di bawah harga '
-              'asli.';
+        if (discountedPrice < CreateListingInput.minDiscountedPrice) {
+          return 'Harga diskon minimal Rp 2.000 agar dapat diproses '
+              'pembayaran.';
+        }
+        if (discountedPrice >= originalPrice) {
+          return 'Harga diskon harus lebih kecil dari harga asli.';
         }
         final percent = SurplusListing.calculateDiscountPercent(
           originalPrice: originalPrice,

@@ -1,9 +1,18 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 enum XenditCheckoutOutcome { returnedSuccess, returnedCancel, closedByUser }
+
+@immutable
+class XenditCheckoutArgs {
+  const new({required this.paymentUrl, required this.returnUrlBase});
+
+  final Uri paymentUrl;
+  final String returnUrlBase;
+}
 
 /// In-app WebView hosting Xendit Payment Session checkout (`paymentUrl`).
 ///
@@ -34,51 +43,101 @@ class _XenditCheckoutScreenState extends State<XenditCheckoutScreen> {
   }
 
   Future<void> _initController() async {
+    final paymentUri = widget.paymentUrl;
+    if (paymentUri.scheme.toLowerCase() != 'https' || paymentUri.host.isEmpty) {
+      if (!mounted) return;
+      setState(
+        () => _loadError = 'Tautan pembayaran tidak valid (wajib HTTPS).',
+      );
+      return;
+    }
+
     final normalizedBase = widget.returnUrlBase.replaceAll(RegExp(r'/+$'), '');
-    await _controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-    await _controller.setNavigationDelegate(
-      NavigationDelegate(
-        onProgress: (progress) {
-          if (!mounted) return;
-          setState(() => _progress = progress);
-        },
-        onPageStarted: (_) {
-          if (!mounted || _loadError == null) return;
-          setState(() => _loadError = null);
-        },
-        onWebResourceError: (error) {
-          if (!mounted || error.isForMainFrame != true) return;
-          setState(() => _loadError = error.description);
-        },
-        onNavigationRequest: (request) {
-          final url = request.url;
-          if (normalizedBase.isNotEmpty &&
-              (url == normalizedBase || url.startsWith('$normalizedBase/'))) {
-            final outcome = url.contains('/cancel')
-                ? XenditCheckoutOutcome.returnedCancel
-                : XenditCheckoutOutcome.returnedSuccess;
-            _finish(outcome);
-            return NavigationDecision.prevent;
-          }
-          return NavigationDecision.navigate;
-        },
-      ),
-    );
-    await _controller.loadRequest(widget.paymentUrl);
+    final returnBaseUri = normalizedBase.isEmpty
+        ? null
+        : Uri.tryParse(normalizedBase);
+
+    try {
+      await _controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+      await _controller.setNavigationDelegate(
+        NavigationDelegate(
+          onProgress: (progress) {
+            if (!mounted) return;
+            setState(() => _progress = progress);
+          },
+          onPageStarted: (_) {
+            if (!mounted || _loadError == null) return;
+            setState(() => _loadError = null);
+          },
+          onWebResourceError: (error) {
+            if (!mounted || error.isForMainFrame != true) return;
+            setState(() => _loadError = error.description);
+          },
+          onNavigationRequest: (request) {
+            final uri = Uri.tryParse(request.url);
+            if (uri == null ||
+                uri.scheme.toLowerCase() != 'https' ||
+                uri.host.isEmpty) {
+              return NavigationDecision.prevent;
+            }
+            if (returnBaseUri != null &&
+                _matchesReturnBase(uri, returnBaseUri)) {
+              final isCancel = uri.pathSegments.any(
+                (seg) => seg.toLowerCase() == 'cancel',
+              );
+              _finish(
+                isCancel
+                    ? XenditCheckoutOutcome.returnedCancel
+                    : XenditCheckoutOutcome.returnedSuccess,
+              );
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
+        ),
+      );
+      await _controller.loadRequest(paymentUri);
+    } on Object {
+      if (!mounted) return;
+      setState(() => _loadError = 'Gagal menginisialisasi halaman pembayaran.');
+    }
+  }
+
+  static bool _matchesReturnBase(Uri target, Uri base) {
+    if (target.scheme.toLowerCase() != base.scheme.toLowerCase() ||
+        target.host.toLowerCase() != base.host.toLowerCase() ||
+        target.port != base.port) {
+      return false;
+    }
+    final normalizedBasePath = base.path.replaceAll(RegExp(r'/+$'), '');
+    final normalizedTargetPath = target.path.replaceAll(RegExp(r'/+$'), '');
+    return normalizedTargetPath == normalizedBasePath ||
+        normalizedTargetPath.startsWith('$normalizedBasePath/');
   }
 
   void _finish(XenditCheckoutOutcome outcome) {
     if (_popped || !mounted) return;
     _popped = true;
-    Navigator.of(context).pop(outcome);
+    context.safePop(outcome);
   }
 
   Future<void> _handleBack() async {
-    if (await _controller.canGoBack()) {
-      await _controller.goBack();
-      return;
+    try {
+      if (await _controller.canGoBack()) {
+        if (!mounted) return;
+        await _controller.goBack();
+        return;
+      }
+    } on Object {
+      // Fall through to close checkout screen cleanly.
     }
     _finish(XenditCheckoutOutcome.closedByUser);
+  }
+
+  Future<void> _retryLoad() async {
+    if (!mounted) return;
+    setState(() => _loadError = null);
+    await _initController();
   }
 
   @override
@@ -126,12 +185,7 @@ class _XenditCheckoutScreenState extends State<XenditCheckoutScreen> {
                             ),
                             const SizedBox(height: 16),
                             FilledButton.icon(
-                              onPressed: () {
-                                setState(() => _loadError = null);
-                                unawaited(
-                                  _controller.loadRequest(widget.paymentUrl),
-                                );
-                              },
+                              onPressed: () => unawaited(_retryLoad()),
                               icon: const Icon(Icons.refresh_rounded),
                               label: const Text('Coba Lagi'),
                             ),

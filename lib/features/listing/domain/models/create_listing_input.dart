@@ -28,7 +28,8 @@ class CreateListingInput {
   });
 
   static const int minDiscountPercent = 10;
-  static const int maxDiscountPercent = 90;
+  static const int maxDiscountPercent = 99;
+  static const int minDiscountedPrice = 2000;
 
   final String partnerId;
   final String partnerName;
@@ -95,9 +96,12 @@ class CreateListingInput {
         if (discountFormat == null) {
           return 'Format diskon (Flash Sale / Surprise Bag) wajib dipilih.';
         }
-        if (discountedPrice <= 0 || discountedPrice >= originalPrice) {
-          return 'Harga diskon harus lebih besar dari 0 dan di bawah harga '
-              'asli.';
+        if (discountedPrice < minDiscountedPrice) {
+          return 'Harga diskon minimal Rp 2.000 agar dapat diproses '
+              'pembayaran.';
+        }
+        if (discountedPrice >= originalPrice) {
+          return 'Harga diskon harus lebih kecil dari harga asli.';
         }
         final percent = SurplusListing.calculateDiscountPercent(
           originalPrice: originalPrice,

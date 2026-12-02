@@ -7,18 +7,12 @@ class AuthShell extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.child,
-    this.footerPrompt,
-    this.footerActionLabel,
-    this.onFooterAction,
     super.key,
   });
 
   final String title;
   final String subtitle;
   final Widget child;
-  final String? footerPrompt;
-  final String? footerActionLabel;
-  final VoidCallback? onFooterAction;
 
   @override
   Widget build(BuildContext context) {
@@ -103,27 +97,6 @@ class AuthShell extends StatelessWidget {
                             child: child,
                           ),
                         ),
-                        if (footerPrompt != null &&
-                            footerActionLabel != null) ...[
-                          const SizedBox(height: AppSpacing.lg),
-                          Wrap(
-                            alignment: WrapAlignment.center,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: AppSpacing.xs,
-                            children: [
-                              Text(
-                                footerPrompt!,
-                                style: textTheme.bodyMedium?.copyWith(
-                                  color: colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: onFooterAction,
-                                child: Text(footerActionLabel!),
-                              ),
-                            ],
-                          ),
-                        ],
                       ],
                     ),
                   ),

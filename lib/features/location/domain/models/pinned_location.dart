@@ -32,12 +32,9 @@ class PinnedLocation {
       ownerId:
           (json['userId'] ?? json['owner_id'] ?? json['ownerId'] ?? '')
               as String,
-      ownerRole: roleName == null
+      ownerRole: roleName == null || roleName.trim().isEmpty
           ? (defaultRole ?? AppRole.donorPartner)
-          : AppRole.values.firstWhere(
-              (r) => r.name == roleName,
-              orElse: () => defaultRole ?? AppRole.donorPartner,
-            ),
+          : AppRole.fromBackendValue(roleName),
       placeName: (label != null && label.trim().isNotEmpty)
           ? label.trim()
           : address,

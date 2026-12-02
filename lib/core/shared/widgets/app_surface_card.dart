@@ -19,30 +19,39 @@ class AppSurfaceCard extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final radius = AppRadius.circular(AppRadius.lg);
 
-    final content = DecoratedBox(
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainer,
-        borderRadius: radius,
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.7),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: colorScheme.shadow.withValues(alpha: 0.04),
-            blurRadius: 12,
-            offset: const Offset(0, 3),
-          ),
-        ],
+    final decoration = BoxDecoration(
+      color: colorScheme.surfaceContainer,
+      borderRadius: radius,
+      border: Border.all(
+        color: colorScheme.outlineVariant.withValues(alpha: 0.7),
       ),
-      child: Padding(padding: padding, child: child),
+      boxShadow: [
+        BoxShadow(
+          color: colorScheme.shadow.withValues(alpha: 0.04),
+          blurRadius: 12,
+          offset: const Offset(0, 3),
+        ),
+      ],
     );
 
-    if (onTap == null) return content;
+    if (onTap == null) {
+      return DecoratedBox(
+        decoration: decoration,
+        child: Padding(padding: padding, child: child),
+      );
+    }
 
     return Material(
       color: colorScheme.surface.withValues(alpha: 0),
       borderRadius: radius,
-      child: InkWell(borderRadius: radius, onTap: onTap, child: content),
+      child: Ink(
+        decoration: decoration,
+        child: InkWell(
+          borderRadius: radius,
+          onTap: onTap,
+          child: Padding(padding: padding, child: child),
+        ),
+      ),
     );
   }
 }

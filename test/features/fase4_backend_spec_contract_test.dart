@@ -14,8 +14,8 @@ import 'package:surplus_share/core/network/api_endpoints.dart';
 import 'package:surplus_share/core/network/r2_presigned_uploader.dart';
 import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/features/feedback/data/feedback_repository.dart';
+import 'package:surplus_share/features/feedback/data/remote_feedback_repository.dart';
 import 'package:surplus_share/features/feedback/presentation/provider/feedback_provider.dart';
-import 'package:surplus_share/features/impact/data/audit_log_repository.dart';
 import 'package:surplus_share/features/impact/data/csr_report_repository.dart';
 import 'package:surplus_share/features/kyc/domain/models/kyc_application.dart';
 import 'package:surplus_share/features/kyc/domain/models/recipient_category.dart';
@@ -101,23 +101,6 @@ void main() {
           ),
         );
         expect((await service.unregisterDevice('dev-1')).isRight(), isTrue);
-
-        when(
-          () => dio.put<dynamic>(
-            ApiEndpoints.notificationPreference,
-            data: {'enabled': false},
-          ),
-        ).thenAnswer(
-          (_) async => Response<Map<String, dynamic>>(
-            requestOptions: RequestOptions(
-              path: ApiEndpoints.notificationPreference,
-            ),
-            statusCode: 200,
-            data: {'enabled': false},
-          ),
-        );
-        final pref = await service.updatePreference(enabled: false);
-        expect(pref.getOrElse((_) => true), isFalse);
 
         when(
           () => dio.put<dynamic>(
@@ -233,94 +216,36 @@ void main() {
       final data = summary.getOrElse((_) => throw StateError(''));
       expect(data.donatedItems, 42);
       expect(data.completedDistributions, 7);
-
-      when(
-        () => dio.get<List<int>>(
-          ApiEndpoints.csrReportExport,
-          queryParameters: {'from': '2030-01-01', 'to': '2030-01-31'},
-          options: any(named: 'options'),
-        ),
-      ).thenAnswer(
-        (_) async => Response<List<int>>(
-          requestOptions: RequestOptions(path: ApiEndpoints.csrReportExport),
-          statusCode: 200,
-          data: [0x25, 0x50, 0x44, 0x46],
-        ),
-      );
-
-      final pdf = await repo.exportReportPdf(
-        from: DateTime.utc(2030),
-        to: DateTime.utc(2030, 1, 31),
-      );
-      expect(pdf.getOrElse((_) => throw StateError('')), [
-        0x25,
-        0x50,
-        0x44,
-        0x46,
-      ]);
     });
 
-    test('GET /audit parses PaginatedResponse<AuditLogEntry>', () async {
-      final repo = RemoteAuditLogRepository(dio);
-      when(
-        () => dio.get<dynamic>(
-          ApiEndpoints.auditLog,
-          queryParameters: {'action': 'kyc.approve', 'page': 1, 'limit': 20},
-        ),
-      ).thenAnswer(
-        (_) async => Response<Map<String, dynamic>>(
-          requestOptions: RequestOptions(path: ApiEndpoints.auditLog),
-          statusCode: 200,
-          data: {
-            'items': [
-              {
-                'id': 'aud-1',
-                'actorId': 'admin-1',
-                'action': 'kyc.approve',
-                'resource': 'kyc',
-                'resourceId': 'kyc-1',
-                'metadata': {'role': 'donorPartner'},
-                'createdAt': '2030-01-01T12:00:00.000Z',
-              },
-            ],
-            'total': 1,
-            'page': 1,
-            'limit': 20,
-          },
-        ),
+    test('feedbackRepositoryProvider uses RemoteFeedbackRepository with '
+        'API_BASE_URL and InMemoryFeedbackRepository in demo mode', () {
+      final remoteContainer = ProviderContainer(
+        overrides: [
+          apiConfigProvider.overrideWithValue(
+            const ApiConfig(baseUrl: 'https://staging-surplus-api.hyourei.com'),
+          ),
+        ],
+      );
+      addTearDown(remoteContainer.dispose);
+
+      expect(
+        remoteContainer.read(feedbackRepositoryProvider),
+        isA<RemoteFeedbackRepository>(),
       );
 
-      final page = await repo.getAuditLogs(
-        action: 'kyc.approve',
-        page: 1,
-        limit: 20,
+      final demoContainer = ProviderContainer(
+        overrides: [
+          apiConfigProvider.overrideWithValue(const ApiConfig(baseUrl: '')),
+        ],
       );
-      final res = page.getOrElse((_) => throw StateError(''));
-      expect(res.total, 1);
-      expect(res.items.single.action, 'kyc.approve');
-      expect(res.items.single.metadata?['role'], 'donorPartner');
+      addTearDown(demoContainer.dispose);
+
+      expect(
+        demoContainer.read(feedbackRepositoryProvider),
+        isA<InMemoryFeedbackRepository>(),
+      );
     });
-
-    test(
-      'feedbackRepositoryProvider stays local-only even with API_BASE_URL',
-      () {
-        final container = ProviderContainer(
-          overrides: [
-            apiConfigProvider.overrideWithValue(
-              const ApiConfig(
-                baseUrl: 'https://staging-surplus-api.hyourei.com',
-              ),
-            ),
-          ],
-        );
-        addTearDown(container.dispose);
-
-        expect(
-          container.read(feedbackRepositoryProvider),
-          isA<InMemoryFeedbackRepository>(),
-        );
-      },
-    );
   });
 
   group('Staff Audit Regression Tests (P0–P2)', () {

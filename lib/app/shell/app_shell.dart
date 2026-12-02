@@ -1,16 +1,21 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
+import 'package:surplus_share/core/notification/fcm_notification_service.dart';
 import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/core/permission/permission.dart';
 import 'package:surplus_share/core/permission/permission_provider.dart';
 import 'package:surplus_share/core/shared/widgets/app_brand_logo.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
+import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
+import 'package:surplus_share/features/admin/presentation/provider/admin_user_provider.dart';
 import 'package:surplus_share/features/distribution/domain/models/distribution_task.dart';
 import 'package:surplus_share/features/distribution/presentation/provider/distribution_provider.dart';
 import 'package:surplus_share/features/kyc/presentation/provider/kyc_provider.dart';
@@ -44,13 +49,23 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
+  static const Duration _autoRefreshInterval = Duration(seconds: 25);
+
   final Set<String> _remindedReservationIds = {};
   Timer? _reminderTimer;
+  Timer? _autoRefreshTimer;
+  AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
+  bool _isAutoRefreshing = false;
+
+  bool get _isTestEnv =>
+      !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(
       Future.microtask(() async {
         if (!mounted) return;
@@ -67,6 +82,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             role == AppRole.verifiedRecipient ||
             role == AppRole.admin;
         await Future.wait([
+          ref.read(fcmNotificationServiceProvider).initializeAndSyncToken(),
           ref.read(listingNotifierProvider.notifier).loadListings(),
           ref.read(kycNotifierProvider.notifier).loadMyKyc(),
           ref.read(locationNotifierProvider.notifier).syncFavoritesFromServer(),
@@ -76,6 +92,10 @@ class _AppShellState extends ConsumerState<AppShell> {
             ref
                 .read(pinnedLocationNotifierProvider.notifier)
                 .loadVerifiedRecipients(),
+          if (role == AppRole.admin) ...[
+            ref.read(kycNotifierProvider.notifier).loadPendingApplications(),
+            ref.read(adminUserNotifierProvider.notifier).loadUsers(),
+          ],
           if (needsDistribution)
             ref.read(distributionNotifierProvider.notifier).loadTasks(),
           if (isPartner)
@@ -91,13 +111,80 @@ class _AppShellState extends ConsumerState<AppShell> {
           const Duration(minutes: 1),
           (_) => _checkPickupReminders(),
         );
+        if (!_isTestEnv) {
+          _autoRefreshTimer = Timer.periodic(
+            _autoRefreshInterval,
+            (_) => unawaited(_runAutoRefresh()),
+          );
+        }
       }),
     );
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasBackground = _lifecycleState != AppLifecycleState.resumed;
+    _lifecycleState = state;
+    if (wasBackground && state == AppLifecycleState.resumed && !_isTestEnv) {
+      unawaited(_runAutoRefresh());
+    }
+  }
+
+  Future<void> _runAutoRefresh() async {
+    if (!mounted ||
+        _isAutoRefreshing ||
+        _lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    if (ref.read(currentUserIdProvider) == null) return;
+    _isAutoRefreshing = true;
+    try {
+      final permissions = ref.read(currentPermissionProvider);
+      final role = ref.read(currentClaimsProvider)?.role;
+      final isPartner = permissions.contains(Permission.validatePickupPin);
+      final needsDistribution =
+          role == AppRole.volunteer ||
+          role == AppRole.donorPartner ||
+          role == AppRole.verifiedRecipient ||
+          role == AppRole.admin;
+      await Future.wait([
+        if (!ref.read(listingNotifierProvider).isLoading)
+          ref.read(listingNotifierProvider.notifier).loadListings(),
+        if (needsDistribution &&
+            !ref.read(distributionNotifierProvider).isLoading)
+          ref.read(distributionNotifierProvider.notifier).loadTasks(),
+        if (!ref.read(reservationNotifierProvider).isLoading && isPartner) ...[
+          ref
+              .read(reservationNotifierProvider.notifier)
+              .loadPartnerReservations(),
+          ref
+              .read(reservationNotifierProvider.notifier)
+              .cancelExpiredPendingPayments(),
+        ],
+        if (!ref.read(reservationNotifierProvider).isLoading && !isPartner)
+          ref.read(reservationNotifierProvider.notifier).loadMyReservations(),
+        if (role == AppRole.admin && !ref.read(kycNotifierProvider).isLoading)
+          ref.read(kycNotifierProvider.notifier).loadPendingApplications(),
+        if (role != AppRole.admin &&
+            !ref.read(kycNotifierProvider).isLoading &&
+            (role == AppRole.consumer ||
+                (ref.read(kycNotifierProvider).application?.isPending ??
+                    false)))
+          ref.read(kycNotifierProvider.notifier).loadMyKyc(silent: true),
+      ]);
+      if (mounted) _checkPickupReminders();
+    } on Object {
+      // Background auto-refresh must fail silently without disrupting UX.
+    } finally {
+      _isAutoRefreshing = false;
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _reminderTimer?.cancel();
+    _autoRefreshTimer?.cancel();
     super.dispose();
   }
 
@@ -130,17 +217,71 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
   }
 
+  Future<void> _hydrateRoleData(AppRole nextRole) async {
+    if (!mounted) return;
+    final isPartner =
+        nextRole == AppRole.donorPartner || nextRole == AppRole.admin;
+    final needsFixedLocation =
+        nextRole == AppRole.donorPartner ||
+        nextRole == AppRole.verifiedRecipient ||
+        nextRole == AppRole.admin;
+    final needsDistribution =
+        nextRole == AppRole.volunteer ||
+        nextRole == AppRole.donorPartner ||
+        nextRole == AppRole.verifiedRecipient ||
+        nextRole == AppRole.admin;
+    await Future.wait([
+      ref.read(listingNotifierProvider.notifier).loadListings(),
+      if (needsFixedLocation)
+        ref.read(pinnedLocationNotifierProvider.notifier).loadMyLocation(),
+      if (isPartner)
+        ref
+            .read(pinnedLocationNotifierProvider.notifier)
+            .loadVerifiedRecipients(),
+      if (nextRole == AppRole.admin) ...[
+        ref.read(kycNotifierProvider.notifier).loadPendingApplications(),
+        ref.read(adminUserNotifierProvider.notifier).loadUsers(),
+      ],
+      if (needsDistribution)
+        ref.read(distributionNotifierProvider.notifier).loadTasks(),
+      if (isPartner)
+        ref.read(reservationNotifierProvider.notifier).loadPartnerReservations()
+      else
+        ref.read(reservationNotifierProvider.notifier).loadMyReservations(),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
-    ref.listen<String?>(currentUserIdProvider, (_, _) {
-      _remindedReservationIds.clear();
-    });
+    ref
+      ..listen<String?>(currentUserIdProvider, (_, _) {
+        _remindedReservationIds.clear();
+      })
+      ..listen<AppRole?>(currentClaimsProvider.select((c) => c?.role), (
+        prev,
+        next,
+      ) {
+        if (prev == null || next == null || prev == next) return;
+        unawaited(_hydrateRoleData(next));
+        final snack = ref.read(snackbarServiceProvider);
+        if (next == AppRole.consumer) {
+          snack.showInfo(
+            'Peran akun Anda diperbarui menjadi '
+            '${AppFormatters.roleLabel(next)}.',
+          );
+        } else {
+          snack.showSuccess(
+            'Selamat! Verifikasi disetujui. Akun Anda kini aktif sebagai '
+            '${AppFormatters.roleLabel(next)}.',
+          );
+        }
+      });
 
     final colorScheme = Theme.of(context).colorScheme;
     final currentIndex = widget.navigationShell.currentIndex;
     final role = ref.watch(currentClaimsProvider.select((c) => c?.role));
     final isVolunteer = role == AppRole.volunteer;
-    final now = ref.read(clockProvider)();
+    final now = ref.watch(clockProvider)();
 
     final activityBadgeCount = isVolunteer
         ? ref.watch(

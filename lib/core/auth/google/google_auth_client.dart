@@ -108,9 +108,8 @@ class GoogleSignInClient implements GoogleAuthClient {
 
   @override
   Future<void> signOut() async {
-    if (_initFuture == null) return;
     try {
-      await _initFuture;
+      await _ensureInitialized();
       await _googleSignIn.signOut();
     } on Object {
       // Best-effort Google sign-out; local JWT cleanup still runs.

@@ -2,8 +2,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/config/logger_config.dart';
 
 class SnackbarService {
+  static const Duration _dedupWindow = Duration(milliseconds: 1500);
+
   final GlobalKey<ScaffoldMessengerState> scaffoldKey =
       GlobalKey<ScaffoldMessengerState>();
+
+  String? _lastMessage;
+  DateTime? _lastShownAt;
 
   void showSuccess(
     String message, {
@@ -46,6 +51,17 @@ class SnackbarService {
       return;
     }
 
+    final normalized = message.trim();
+    if (normalized.isEmpty) return;
+    final now = DateTime.now();
+    if (_lastMessage == normalized &&
+        _lastShownAt != null &&
+        now.difference(_lastShownAt!) < _dedupWindow) {
+      return;
+    }
+    _lastMessage = normalized;
+    _lastShownAt = now;
+
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final (bgColor, fgColor, borderColor, icon) = switch (type) {
@@ -70,7 +86,7 @@ class SnackbarService {
     };
 
     messenger
-      ..hideCurrentSnackBar()
+      ..clearSnackBars()
       ..showSnackBar(
         SnackBar(
           content: Row(
@@ -79,7 +95,7 @@ class SnackbarService {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  message,
+                  normalized,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: fgColor,
                     fontWeight: FontWeight.w500,

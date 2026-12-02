@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:surplus_share/core/network/api_response_parser.dart';
 import 'package:surplus_share/features/listing/domain/models/food_safety_declaration.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
 import 'package:surplus_share/features/listing/domain/models/pickup_window.dart';
@@ -28,6 +29,8 @@ class SurplusListing {
     this.imageKey,
     this.imageUrl,
     this.foodSafety,
+    this.ratingAvg,
+    this.reviewCount = 0,
   });
 
   factory fromJson(Map<String, dynamic> json) {
@@ -47,18 +50,22 @@ class SurplusListing {
     final rawConverted =
         (json['convertedAt'] ?? json['converted_to_donation_at']) as String?;
 
-    final createdAt = DateTime.parse(
-      (json['createdAt'] ?? json['created_at']) as String,
-    ).toUtc();
+    final createdAt =
+        DateTime.tryParse(
+          (json['createdAt'] ?? json['created_at'])?.toString() ?? '',
+        )?.toUtc() ??
+        DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
     final rawWindow = json['pickupWindow'] ?? json['pickup_window'];
-    final rawSafeUntil = (json['safeUntil'] ?? json['safe_until']) as String?;
+    final rawSafeUntil = (json['safeUntil'] ?? json['safe_until'])?.toString();
     final pickupWindow = rawWindow is Map
         ? PickupWindow.fromJson(Map<String, dynamic>.from(rawWindow))
         : PickupWindow(
             start: createdAt,
-            end: rawSafeUntil != null
-                ? DateTime.parse(rawSafeUntil).toUtc()
-                : createdAt.add(const Duration(hours: 2)),
+            end:
+                (rawSafeUntil != null
+                    ? DateTime.tryParse(rawSafeUntil)?.toUtc()
+                    : null) ??
+                createdAt.add(const Duration(hours: 2)),
           );
 
     final remainingQty =
@@ -74,15 +81,16 @@ class SurplusListing {
         : (rawSafeUntil != null ? FoodSafetyDeclaration.fromJson(json) : null);
 
     return SurplusListing(
-      id: json['id'] as String,
+      id: (json['id'] as String?) ?? '',
       partnerId:
-          (json['partnerId'] ?? json['partner_id'] ?? partnerMap?['id'])
-              as String,
+          ((json['partnerId'] ?? json['partner_id'] ?? partnerMap?['id'])
+              as String?) ??
+          '',
       partnerName:
           (partnerMap?['name'] ?? json['partner_name'] ?? json['partnerName'])
               as String? ??
           '',
-      title: json['title'] as String,
+      title: (json['title'] as String?) ?? '',
       description: json['description'] as String? ?? '',
       channel: ListingChannel.fromApiValue(channelName),
       discountFormat: DiscountFormat.fromApiValue(formatName),
@@ -103,12 +111,20 @@ class SurplusListing {
       createdAt: createdAt,
       convertedToDonationAt: rawConverted == null
           ? null
-          : DateTime.parse(rawConverted).toUtc(),
+          : DateTime.tryParse(rawConverted)?.toUtc(),
       location: locationMap != null ? GeoPoint.fromJson(locationMap) : null,
       address: (json['address'] ?? locationMap?['address']) as String?,
-      imageKey: (json['imageKey'] ?? json['image_key']) as String?,
-      imageUrl: (json['imageUrl'] ?? json['image_url']) as String?,
+      imageKey: ApiResponseParser.nonEmptyString(
+        json['imageKey'] ?? json['image_key'],
+      ),
+      imageUrl: ApiResponseParser.nonEmptyString(
+        json['imageUrl'] ?? json['image_url'],
+      ),
       foodSafety: foodSafety,
+      ratingAvg: ((json['ratingAvg'] ?? json['rating_avg']) as num?)
+          ?.toDouble(),
+      reviewCount:
+          ((json['reviewCount'] ?? json['review_count']) as num?)?.toInt() ?? 0,
     );
   }
 
@@ -133,6 +149,8 @@ class SurplusListing {
   final String? imageKey;
   final String? imageUrl;
   final FoodSafetyDeclaration? foodSafety;
+  final double? ratingAvg;
+  final int reviewCount;
 
   DateTime get pickupStart => pickupWindow.start;
   DateTime get pickupEnd => pickupWindow.end;
@@ -197,6 +215,8 @@ class SurplusListing {
     String? imageKey,
     String? imageUrl,
     FoodSafetyDeclaration? foodSafety,
+    double? ratingAvg,
+    int? reviewCount,
   }) {
     return SurplusListing(
       id: id,
@@ -224,6 +244,8 @@ class SurplusListing {
       imageKey: imageKey ?? this.imageKey,
       imageUrl: imageUrl ?? this.imageUrl,
       foodSafety: foodSafety ?? this.foodSafety,
+      ratingAvg: ratingAvg ?? this.ratingAvg,
+      reviewCount: reviewCount ?? this.reviewCount,
     );
   }
 
@@ -251,6 +273,8 @@ class SurplusListing {
     'image_key': imageKey,
     'image_url': imageUrl,
     'food_safety': foodSafety?.toJson(),
+    'rating_avg': ratingAvg,
+    'review_count': reviewCount,
   };
 
   @override
@@ -277,7 +301,9 @@ class SurplusListing {
         other.address == address &&
         other.imageKey == imageKey &&
         other.imageUrl == imageUrl &&
-        other.foodSafety == foodSafety;
+        other.foodSafety == foodSafety &&
+        other.ratingAvg == ratingAvg &&
+        other.reviewCount == reviewCount;
   }
 
   @override
@@ -303,5 +329,7 @@ class SurplusListing {
     imageKey,
     imageUrl,
     foodSafety,
+    ratingAvg,
+    reviewCount,
   ]);
 }

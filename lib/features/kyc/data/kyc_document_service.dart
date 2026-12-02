@@ -81,6 +81,13 @@ class RemoteKycDocumentService implements KycDocumentService {
 
     try {
       final bytes = await File(filePath).readAsBytes();
+      if (bytes.isEmpty || bytes.length > KycDocument.maxFileSizeBytes) {
+        return left(
+          const KycValidationFailure(
+            'Ukuran dokumen melebihi batas maksimal 5 MB.',
+          ),
+        );
+      }
       final key = await _uploader.upload(
         presignEndpoint: ApiEndpoints.presignKycDocument,
         mimeType: mimeType,
@@ -107,8 +114,12 @@ class RemoteKycDocumentService implements KycDocumentService {
         return left(KycPermissionDeniedFailure(message));
       }
       return left(KycValidationFailure(message));
-    } on Object catch (e) {
-      return left(KycValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const KycValidationFailure(
+          'Gagal mengunggah dokumen KYC. Silakan coba lagi.',
+        ),
+      );
     }
   }
 }
@@ -181,8 +192,12 @@ Future<Either<KycFailure, KycDocument>?> _pickImage({
     final error = doc.validate();
     if (error != null) return left(KycValidationFailure(error));
     return right(doc);
-  } on Object catch (e) {
-    return left(KycValidationFailure('Gagal memilih file: $e'));
+  } on Object {
+    return left(
+      const KycValidationFailure(
+        'Gagal memilih dokumen. Pastikan izin galeri/kamera aktif.',
+      ),
+    );
   }
 }
 

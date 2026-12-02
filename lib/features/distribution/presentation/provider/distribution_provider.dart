@@ -71,6 +71,7 @@ class DistributionNotifier extends Notifier<DistributionState> {
   }
 
   Future<void> loadTasks() async {
+    if (state.isLoading) return;
     state = state.copyWith(isLoading: true, clearFailure: true);
     final role = ref.read(currentClaimsProvider)?.role;
     final result = await ref
@@ -211,7 +212,10 @@ class DistributionNotifier extends Notifier<DistributionState> {
           .claimSelfPickup(
             taskId: taskId,
             recipientId: userId,
-            recipientName: claims.displayName ?? 'Penerima Terverifikasi',
+            recipientName:
+                ref.read(effectiveDisplayNameProvider) ??
+                claims.displayName ??
+                'Penerima Terverifikasi',
           ),
     );
   }
@@ -270,6 +274,7 @@ class DistributionNotifier extends Notifier<DistributionState> {
               quantity: target.portions,
             );
       }
+      if (!ref.mounted) return ok;
       await ref.read(listingNotifierProvider.notifier).loadListings();
     }
     return ok;
@@ -297,6 +302,17 @@ class DistributionNotifier extends Notifier<DistributionState> {
         );
         return true;
       },
+    );
+  }
+
+  void markReviewed({required String taskId, required String reviewId}) {
+    final existing = _findById(taskId);
+    if (existing == null) return;
+    state = state.copyWith(
+      tasks: [
+        for (final item in state.tasks)
+          if (item.id == taskId) item.copyWith(reviewId: reviewId) else item,
+      ],
     );
   }
 

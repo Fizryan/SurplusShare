@@ -3,22 +3,41 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/core/update/app_update_service.dart';
 
-/// Auto-update dialog triggered on Android startup when a newer GitHub Release
-/// APK is detected. Immediately starts downloading and opens the Android
-/// package installer once complete.
+/// Auto-update dialog triggered on Android startup when a newer Release APK is
+/// detected. Immediately starts downloading and opens the Android package
+/// installer once complete.
+///
+/// When [mandatory] is `true` (used in `kDebugMode`), dismissal actions
+/// (`Nanti` / `Tutup`) are hidden so the user must complete the update before
+/// continuing.
 class AppUpdateDialog extends ConsumerStatefulWidget {
-  const new({required this.release, super.key});
+  const new({
+    required this.release,
+    this.mandatory = false,
+    this.onDismiss,
+    super.key,
+  });
 
   final AppReleaseInfo release;
+  final bool mandatory;
+  final VoidCallback? onDismiss;
 
-  static Future<void> show(BuildContext context, AppReleaseInfo release) {
+  static Future<void> show(
+    BuildContext context,
+    AppReleaseInfo release, {
+    bool mandatory = false,
+  }) {
     return showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => AppUpdateDialog(release: release),
+      builder: (_) => PopScope(
+        canPop: !mandatory,
+        child: AppUpdateDialog(release: release, mandatory: mandatory),
+      ),
     );
   }
 
@@ -30,6 +49,7 @@ class _AppUpdateDialogState extends ConsumerState<AppUpdateDialog> {
   CancelToken _cancelToken = CancelToken();
   double _progress = 0;
   bool _isDownloading = true;
+  bool _isInstalling = false;
   bool _installTriggered = false;
   String? _downloadedApkPath;
   String? _errorMessage;
@@ -37,7 +57,7 @@ class _AppUpdateDialogState extends ConsumerState<AppUpdateDialog> {
   @override
   void initState() {
     super.initState();
-    unawaited(_startDownload());
+    unawaited(Future.microtask(_startDownload));
   }
 
   @override
@@ -92,18 +112,35 @@ class _AppUpdateDialogState extends ConsumerState<AppUpdateDialog> {
   }
 
   Future<void> _launchInstaller(String apkPath) async {
-    final ok = await ref.read(appUpdateServiceProvider).installApk(apkPath);
-    if (!mounted) return;
-    if (ok) {
+    if (_isInstalling) return;
+    setState(() {
+      _isInstalling = true;
+      _errorMessage = null;
+    });
+    try {
+      final ok = await ref.read(appUpdateServiceProvider).installApk(apkPath);
+      if (!mounted) return;
+      if (ok) {
+        setState(() {
+          _isInstalling = false;
+          _installTriggered = true;
+          _errorMessage = null;
+        });
+      } else {
+        setState(() {
+          _isInstalling = false;
+          _errorMessage =
+              'Installer belum dapat dibuka otomatis. Aktifkan izin '
+              '"Izinkan dari sumber ini" lalu ketuk Pasang Sekarang.';
+        });
+      }
+    } on Object {
+      if (!mounted) return;
       setState(() {
-        _installTriggered = true;
-        _errorMessage = null;
-      });
-    } else {
-      setState(() {
+        _isInstalling = false;
         _errorMessage =
-            'Installer belum dapat dibuka otomatis. Aktifkan izin '
-            '"Izinkan dari sumber ini" lalu ketuk Pasang Sekarang.';
+            'Gagal membuka installer APK. Pastikan izin instalasi aplikasi '
+            'dari sumber ini sudah aktif lalu coba lagi.';
       });
     }
   }
@@ -115,12 +152,27 @@ class _AppUpdateDialogState extends ConsumerState<AppUpdateDialog> {
     final percent = (_progress * 100).round();
 
     return AlertDialog(
+      key: const Key('app_update_dialog'),
       icon: Icon(Icons.system_update_rounded, color: colorScheme.primary),
-      title: Text('Update Tersedia (${widget.release.tagName})'),
+      title: Text(
+        widget.mandatory
+            ? 'Update Wajib (${widget.release.tagName})'
+            : 'Update Tersedia (${widget.release.tagName})',
+      ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (widget.mandatory) ...[
+            Text(
+              'Versi debug terbaru tersedia. Selesaikan pembaruan terlebih '
+              'dahulu sebelum melanjutkan menggunakan aplikasi.',
+              style: textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+          ],
           if (widget.release.changelog.isNotEmpty) ...[
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 120),
@@ -158,23 +210,34 @@ class _AppUpdateDialogState extends ConsumerState<AppUpdateDialog> {
         ],
       ),
       actions: [
-        TextButton(
-          onPressed: () {
-            if (!_cancelToken.isCancelled) {
-              _cancelToken.cancel('User dismissed');
-            }
-            Navigator.of(context).pop();
-          },
-          child: Text(_installTriggered ? 'Tutup' : 'Nanti'),
-        ),
+        if (!widget.mandatory)
+          TextButton(
+            key: const Key('app_update_dismiss_button'),
+            onPressed: () {
+              if (!_cancelToken.isCancelled) {
+                _cancelToken.cancel('User dismissed');
+              }
+              final onDismiss = widget.onDismiss;
+              if (onDismiss != null) {
+                onDismiss();
+              } else {
+                context.safePop();
+              }
+            },
+            child: Text(_installTriggered ? 'Tutup' : 'Nanti'),
+          ),
         if (!_isDownloading && _downloadedApkPath != null)
           FilledButton.icon(
-            onPressed: () => _launchInstaller(_downloadedApkPath!),
+            key: const Key('app_update_install_button'),
+            onPressed: _isInstalling
+                ? null
+                : () => _launchInstaller(_downloadedApkPath!),
             icon: const Icon(Icons.install_mobile_rounded, size: 18),
             label: const Text('Pasang Sekarang'),
           )
         else if (!_isDownloading && !_installTriggered)
           FilledButton.icon(
+            key: const Key('app_update_retry_button'),
             onPressed: _startDownload,
             icon: const Icon(Icons.refresh_rounded, size: 18),
             label: const Text('Coba Lagi'),

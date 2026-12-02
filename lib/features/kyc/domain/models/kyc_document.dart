@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'package:surplus_share/core/network/api_response_parser.dart';
+import 'package:surplus_share/core/network/r2_presigned_uploader.dart';
 
 enum KycDocumentType {
   legalCertificate('businessLegality'),
@@ -39,15 +41,28 @@ class KycDocument {
 
   factory fromJson(Map<String, dynamic> json) {
     final rawType = (json['docType'] ?? json['type']) as String?;
-    final r2Key = (json['r2Key'] ?? json['r2_key']) as String?;
+    final r2Key = ApiResponseParser.nonEmptyString(
+      json['r2Key'] ?? json['r2_key'],
+    );
+    final resolvedUrl = ApiResponseParser.nonEmptyString(
+      json['imageUrl'] ?? json['image_url'] ?? json['url'],
+    );
     final filePath =
-        (json['filePath'] ?? json['file_path'] ?? r2Key) as String? ?? '';
+        ApiResponseParser.nonEmptyString(
+          json['filePath'] ?? json['file_path'],
+        ) ??
+        r2Key ??
+        '';
     final fileName =
-        (json['fileName'] ?? json['file_name'] ?? r2Key) as String? ?? '';
+        ApiResponseParser.nonEmptyString(
+          json['fileName'] ?? json['file_name'],
+        ) ??
+        r2Key ??
+        '';
     return KycDocument(
       id: json['id'] as String?,
       r2Key: r2Key,
-      url: json['url'] as String?,
+      url: resolvedUrl,
       type: KycDocumentType.fromApiValue(rawType),
       fileName: fileName,
       filePath: filePath,
@@ -62,7 +77,8 @@ class KycDocument {
     );
   }
 
-  static const int maxFileSizeBytes = 5 * 1024 * 1024;
+  static final RegExp _windowsDrivePathRegex = RegExp(r'^[A-Za-z]:[\\/]');
+  static const int maxFileSizeBytes = R2PresignedUploader.defaultMaxBytes;
   static const Set<String> allowedMimeTypes = {
     'application/pdf',
     'image/jpeg',
@@ -78,6 +94,30 @@ class KycDocument {
   final String filePath;
   final String mimeType;
   final int fileSizeBytes;
+
+  bool get isPdf {
+    final normalizedMime = mimeType.trim().toLowerCase();
+    if (normalizedMime == 'application/pdf') return true;
+    final candidate = (url ?? fileName).trim().toLowerCase();
+    return candidate.endsWith('.pdf');
+  }
+
+  /// Resolves a renderable image URL or local image path for preview, or `null`
+  /// for non-image documents (e.g. PDF) or bare R2 object keys without URL.
+  String? get previewImageUrl {
+    if (isPdf) return null;
+    final remote = url?.trim();
+    if (remote != null && remote.isNotEmpty) return remote;
+    final local = filePath.trim();
+    if (local.isEmpty) return null;
+    final lower = local.toLowerCase();
+    final looksLikeHttpOrLocalFile =
+        lower.startsWith('https://') ||
+        lower.startsWith('http://') ||
+        local.startsWith('/') ||
+        _windowsDrivePathRegex.hasMatch(local);
+    return looksLikeHttpOrLocalFile ? local : null;
+  }
 
   Map<String, dynamic> toJson() => {
     if (id != null) 'id': id,

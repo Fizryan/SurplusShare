@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
+import 'package:surplus_share/core/auth/provider/auth_provider.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
@@ -29,6 +31,7 @@ class _AllocateVolunteerSheetState
   final _formKey = GlobalKey<FormState>();
   final _portionsController = TextEditingController(text: '1');
   String? _selectedRecipientId;
+  bool _isSubmitting = false;
 
   @override
   void initState() {
@@ -40,11 +43,14 @@ class _AllocateVolunteerSheetState
       _selectedRecipientId = recipients.first.ownerId;
     } else {
       unawaited(
-        Future.microtask(
-          () => ref
-              .read(pinnedLocationNotifierProvider.notifier)
-              .loadVerifiedRecipients(),
-        ),
+        Future.microtask(() {
+          if (!mounted) return;
+          unawaited(
+            ref
+                .read(pinnedLocationNotifierProvider.notifier)
+                .loadVerifiedRecipients(),
+          );
+        }),
       );
     }
   }
@@ -56,6 +62,7 @@ class _AllocateVolunteerSheetState
   }
 
   Future<void> _submit(List<PinnedLocation> recipients) async {
+    if (_isSubmitting) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final snack = ref.read(snackbarServiceProvider);
 
@@ -77,50 +84,73 @@ class _AllocateVolunteerSheetState
     }
 
     final portions = int.tryParse(_portionsController.text.trim()) ?? 0;
-    final allocated = await ref
-        .read(listingNotifierProvider.notifier)
-        .allocateVolunteerPortions(
+    final isDemoMode = ref.read(apiConfigProvider).isDemoMode;
+    final listingRepo = ref.read(listingRepositoryProvider);
+    final listingNotifier = ref.read(listingNotifierProvider.notifier);
+    final distributionNotifier = ref.read(
+      distributionNotifierProvider.notifier,
+    );
+
+    setState(() => _isSubmitting = true);
+    try {
+      if (isDemoMode) {
+        final allocated = await listingNotifier.allocateVolunteerPortions(
           listingId: widget.listing.id,
           portions: portions,
         );
-    if (!mounted) return;
-    if (!allocated) {
-      snack.showError(
-        ref.read(listingNotifierProvider).failure?.message ??
-            'Gagal mengalokasikan porsi relawan.',
-      );
-      return;
-    }
+        if (!allocated) {
+          if (!mounted) return;
+          snack.showError(
+            ref.read(listingNotifierProvider).failure?.message ??
+                'Gagal mengalokasikan porsi relawan.',
+          );
+          return;
+        }
+      }
 
-    final created = await ref
-        .read(distributionNotifierProvider.notifier)
-        .createTask(
-          CreateDistributionInput(
-            listingId: widget.listing.id,
-            listingTitle: widget.listing.title,
-            partnerId: widget.listing.partnerId,
-            partnerName: widget.listing.partnerName,
-            storeAddress: storeAddress,
-            storeLocation: storePoint,
-            recipientId: target.ownerId,
-            recipientName: target.placeName,
-            recipientAddress: target.address,
-            recipientLocation: target.point,
-            portions: portions,
-          ),
+      final created = await distributionNotifier.createTask(
+        CreateDistributionInput(
+          listingId: widget.listing.id,
+          listingTitle: widget.listing.title,
+          partnerId: widget.listing.partnerId,
+          partnerName: widget.listing.partnerName,
+          storeAddress: storeAddress,
+          storeLocation: storePoint,
+          recipientId: target.ownerId,
+          recipientName: target.placeName,
+          recipientAddress: target.address,
+          recipientLocation: target.point,
+          portions: portions,
+        ),
+      );
+      if (created) {
+        if (!isDemoMode) {
+          await listingNotifier.loadListings();
+        }
+        if (!mounted) return;
+        snack.showSuccess(
+          '$portions porsi dialokasikan untuk diantar relawan ke '
+          '${target.placeName}.',
         );
-    if (!mounted) return;
-    if (created) {
-      snack.showSuccess(
-        '$portions porsi dialokasikan untuk diantar relawan ke '
-        '${target.placeName}.',
-      );
-      Navigator.of(context).pop(true);
-    } else {
-      snack.showError(
-        ref.read(distributionNotifierProvider).failure?.message ??
-            'Gagal membuat tugas distribusi relawan.',
-      );
+        context.safePop(true);
+      } else {
+        if (isDemoMode) {
+          await listingRepo.releaseStock(
+            listingId: widget.listing.id,
+            quantity: portions,
+          );
+          await listingNotifier.loadListings();
+        }
+        if (!mounted) return;
+        snack.showError(
+          ref.read(distributionNotifierProvider).failure?.message ??
+              'Gagal membuat tugas distribusi relawan.',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
     }
   }
 
@@ -141,6 +171,7 @@ class _AllocateVolunteerSheetState
       pinnedLocationNotifierProvider.select((s) => s.verifiedRecipients),
     );
     final isBusy =
+        _isSubmitting ||
         ref.watch(listingNotifierProvider.select((s) => s.isLoading)) ||
         ref.watch(distributionNotifierProvider.select((s) => s.isLoading));
     final selected = _resolveRecipient(recipients);

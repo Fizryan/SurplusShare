@@ -4,6 +4,14 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:surplus_share/core/auth/models/auth_tokens.dart';
 import 'package:surplus_share/core/auth/models/jwt_claims.dart';
 
+/// Shared SSOT [FlutterSecureStorage] configuration used across startup and
+/// auth providers.
+const FlutterSecureStorage appSecureStorage = FlutterSecureStorage(
+  iOptions: IOSOptions(
+    accessibility: KeychainAccessibility.first_unlock_this_device,
+  ),
+);
+
 abstract interface class TokenStorage {
   Future<void> saveTokens(AuthTokens tokens);
 
@@ -31,15 +39,17 @@ class SecureTokenStorage implements TokenStorage {
   @override
   Future<void> saveTokens(AuthTokens tokens) async {
     await _storage.write(key: accessTokenKey, value: tokens.accessToken);
+    _cachedAccessToken = tokens.accessToken;
+    _accessCached = true;
     if (tokens.claims != null) {
       await _storage.write(
         key: sessionClaimsKey,
         value: jsonEncode(tokens.claims!.toSessionCacheJson()),
       );
+    } else {
+      await _storage.delete(key: sessionClaimsKey);
     }
-    _cachedAccessToken = tokens.accessToken;
     _cachedClaims = tokens.claims;
-    _accessCached = true;
     _claimsCached = true;
   }
 

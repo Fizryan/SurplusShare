@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
 import 'package:surplus_share/core/shared/widgets/app_status_chip.dart';
 import 'package:surplus_share/core/shared/widgets/app_surface_card.dart';
-import 'package:surplus_share/core/shared/widgets/handover_pin_widgets.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/features/distribution/domain/models/distribution_task.dart';
 import 'package:surplus_share/features/distribution/presentation/widgets/distribution_route_map_sheet.dart';
@@ -14,9 +13,6 @@ class DistributionTaskCard extends StatelessWidget {
   const new({
     required this.task,
     required this.isBusy,
-    this.showPickupPin = false,
-    this.showDeliveryPin = false,
-    this.onPinCopied,
     this.onOrderCodeCopied,
     this.onAddressCopied,
     this.onAccept,
@@ -32,9 +28,6 @@ class DistributionTaskCard extends StatelessWidget {
 
   final DistributionTask task;
   final bool isBusy;
-  final bool showPickupPin;
-  final bool showDeliveryPin;
-  final VoidCallback? onPinCopied;
   final VoidCallback? onOrderCodeCopied;
   final ValueChanged<String>? onAddressCopied;
   final VoidCallback? onAccept;
@@ -157,46 +150,18 @@ class DistributionTaskCard extends StatelessWidget {
               ),
             ),
           ],
-          if (showPickupPin &&
-              task.status == DistributionStatus.accepted &&
-              task.pickupPin != null) ...[
-            const SizedBox(height: AppSpacing.sm),
-            HandoverPinBanner(
-              label: task.isSelfPickup
-                  ? 'PIN Pickup untuk Penerima (Berikan saat ambil di toko)'
-                  : 'PIN Pickup untuk Relawan (Berikan saat ambil di toko)',
-              orderCode: task.orderCode,
-              qrTitle: 'QR Distribusi',
-              subtitle: task.listingTitle,
-              pin: task.pickupPin!,
-              onPinCopied: onPinCopied,
-            ),
-          ],
-          if (showDeliveryPin &&
-              task.status == DistributionStatus.pickedUp &&
-              task.deliveryPin != null) ...[
-            const SizedBox(height: AppSpacing.sm),
-            HandoverPinBanner(
-              label: 'PIN Terima Paket (Berikan saat relawan tiba)',
-              orderCode: task.orderCode,
-              qrTitle: 'QR Distribusi',
-              subtitle: task.listingTitle,
-              pin: task.deliveryPin!,
-              onPinCopied: onPinCopied,
-            ),
-          ],
           if (onMarkPickedUp != null || onCompleteSelfPickup != null) ...[
             const SizedBox(height: AppSpacing.xs),
             Text(
-              'Sebutkan #${task.orderCode} & minta 6 digit PIN Pickup dari '
-              'kasir ${task.partnerName} saat mengambil paket.',
+              'Sebutkan kode #${task.orderCode} di kasir ${task.partnerName} '
+              'lalu ketuk konfirmasi saat paket diterima.',
               style: textTheme.bodySmall?.copyWith(color: colorScheme.primary),
             ),
           ] else if (onMarkDelivered != null) ...[
             const SizedBox(height: AppSpacing.xs),
             Text(
-              'Sebutkan #${task.orderCode} & minta 6 digit PIN Terima dari '
-              'pengurus ${task.recipientName} saat paket diserahkan.',
+              'Serahkan paket #${task.orderCode} kepada pengurus '
+              '${task.recipientName} lalu ketuk Selesai Diantar.',
               style: textTheme.bodySmall?.copyWith(color: colorScheme.tertiary),
             ),
           ],
@@ -234,7 +199,10 @@ class DistributionTaskCard extends StatelessWidget {
               if (onCompleteSelfPickup != null)
                 FilledButton.icon(
                   onPressed: isBusy ? null : onCompleteSelfPickup,
-                  icon: const Icon(Icons.pin_outlined, size: 16),
+                  icon: const Icon(
+                    Icons.check_circle_outline_rounded,
+                    size: 16,
+                  ),
                   label: const Text('Konfirmasi Ambil di Toko'),
                 ),
               if (onAccept != null)
@@ -245,13 +213,16 @@ class DistributionTaskCard extends StatelessWidget {
               if (onMarkPickedUp != null)
                 FilledButton.icon(
                   onPressed: isBusy ? null : onMarkPickedUp,
-                  icon: const Icon(Icons.pin_outlined, size: 16),
+                  icon: const Icon(Icons.inventory_2_outlined, size: 16),
                   label: const Text('Konfirmasi Pickup'),
                 ),
               if (onMarkDelivered != null)
                 FilledButton.icon(
                   onPressed: isBusy ? null : onMarkDelivered,
-                  icon: const Icon(Icons.pin_outlined, size: 16),
+                  icon: const Icon(
+                    Icons.check_circle_outline_rounded,
+                    size: 16,
+                  ),
                   label: const Text('Selesai Diantar'),
                 ),
             ],

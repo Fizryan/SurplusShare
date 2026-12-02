@@ -1,20 +1,20 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
 import 'package:surplus_share/core/shared/widgets/app_status_chip.dart';
 import 'package:surplus_share/core/shared/widgets/app_surface_card.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
-import 'package:surplus_share/core/utils/external_map_launcher.dart';
 import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
 import 'package:surplus_share/features/listing/domain/models/food_safety_declaration.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
 import 'package:surplus_share/features/listing/domain/models/pickup_window.dart';
 import 'package:surplus_share/features/listing/domain/models/surplus_listing.dart';
 import 'package:surplus_share/features/listing/presentation/provider/listing_provider.dart';
+import 'package:surplus_share/features/listing/presentation/widgets/listing_detail_sheet.dart';
 import 'package:surplus_share/features/listing/presentation/widgets/listing_photo_view.dart';
-import 'package:surplus_share/features/location/domain/models/geo_point.dart';
 import 'package:surplus_share/features/reservation/presentation/provider/reservation_provider.dart';
 
-class ListingCard extends StatelessWidget {
+class ListingCard extends ConsumerWidget {
   const new({
     required this.listing,
     this.onAction,
@@ -40,125 +40,15 @@ class ListingCard extends StatelessWidget {
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
 
-  Future<void> _openStoreMap(BuildContext context, GeoPoint location) async {
-    final opened = await ExternalMapLauncher.openPin(location);
-    if (!opened && context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('Tidak dapat membuka Google Maps.')),
-      );
-    }
-  }
-
-  Future<void> _showDetailDialog(BuildContext context) async {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final textTheme = theme.textTheme;
-    final isDonation = listing.channel == ListingChannel.donation;
-
-    await showDialog<void>(
+  Future<void> _showDetailDialog(BuildContext context) {
+    return showAppBottomSheet<void>(
       context: context,
-      builder: (dialogContext) => Dialog(
-        clipBehavior: Clip.antiAlias,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (listing.imageUrl != null && listing.imageUrl!.isNotEmpty)
-                  InteractiveViewer(
-                    maxScale: 3,
-                    child: ListingPhotoView(
-                      imageUrl: listing.imageUrl!,
-                      height: 240,
-                      width: double.infinity,
-                      borderRadius: 0,
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        listing.title,
-                        style: textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        listing.partnerName,
-                        style: textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      Text(listing.description, style: textTheme.bodyMedium),
-                      const SizedBox(height: AppSpacing.sm),
-                      Text(
-                        'Jendela ambil: '
-                        '${listing.pickupWindow.formatWindowRange()}',
-                        style: textTheme.labelMedium?.copyWith(
-                          color: colorScheme.primary,
-                        ),
-                      ),
-                      if (listing.address != null &&
-                          listing.address!.trim().isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          listing.address!,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: AppSpacing.md),
-                      Wrap(
-                        spacing: AppSpacing.sm,
-                        runSpacing: AppSpacing.xs,
-                        alignment: WrapAlignment.end,
-                        children: [
-                          TextButton(
-                            onPressed: () => Navigator.of(dialogContext).pop(),
-                            child: const Text('Tutup'),
-                          ),
-                          if (listing.location != null)
-                            OutlinedButton.icon(
-                              onPressed: () => _openStoreMap(
-                                dialogContext,
-                                listing.location!,
-                              ),
-                              icon: const Icon(
-                                Icons.directions_outlined,
-                                size: 16,
-                              ),
-                              label: const Text('Google Maps'),
-                            ),
-                          if (onAction != null)
-                            FilledButton(
-                              onPressed: () {
-                                Navigator.of(dialogContext).pop();
-                                onAction!();
-                              },
-                              child: Text(isDonation ? 'Klaim' : 'Pesan'),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      builder: (_) => ListingDetailSheet(listing: listing, onAction: onAction),
     );
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final textTheme = theme.textTheme;
@@ -166,54 +56,52 @@ class ListingCard extends StatelessWidget {
     final safety = listing.foodSafety;
 
     return AppSurfaceCard(
+      onTap: () => _showDetailDialog(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (listing.imageUrl != null && listing.imageUrl!.isNotEmpty) ...[
-            GestureDetector(
-              onTap: () => _showDetailDialog(context),
-              child: Stack(
-                children: [
-                  ListingPhotoView(
-                    imageUrl: listing.imageUrl!,
-                    height: 148,
-                    width: double.infinity,
-                  ),
-                  Positioned(
-                    right: AppSpacing.sm,
-                    bottom: AppSpacing.sm,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.sm,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.55),
-                        borderRadius: AppRadius.circular(AppRadius.sm),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.zoom_in_rounded,
-                            size: 14,
+            Stack(
+              children: [
+                ListingPhotoView(
+                  imageUrl: listing.imageUrl!,
+                  height: 148,
+                  width: double.infinity,
+                ),
+                Positioned(
+                  right: AppSpacing.sm,
+                  bottom: AppSpacing.sm,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      borderRadius: AppRadius.circular(AppRadius.sm),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.zoom_in_rounded,
+                          size: 14,
+                          color: Colors.white,
+                        ),
+                        SizedBox(width: 4),
+                        Text(
+                          'Detail',
+                          style: TextStyle(
                             color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
                           ),
-                          SizedBox(width: 4),
-                          Text(
-                            'Detail',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
             const SizedBox(height: AppSpacing.md),
           ],
@@ -233,6 +121,14 @@ class ListingCard extends StatelessWidget {
                 AppStatusChip(
                   label: distanceLabel!,
                   icon: Icons.near_me_outlined,
+                ),
+              if (listing.reviewCount > 0 && listing.ratingAvg != null)
+                AppStatusChip(
+                  label:
+                      '${listing.ratingAvg!.toStringAsFixed(1)} '
+                      '(${listing.reviewCount})',
+                  icon: Icons.star_rounded,
+                  tone: AppChipTone.secondary,
                 ),
               if (listing.volunteerAllocatedPortions > 0)
                 AppStatusChip(
@@ -296,7 +192,8 @@ class ListingCard extends StatelessWidget {
                 IconButton(
                   tooltip: 'Buka lokasi toko di Google Maps',
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => _openStoreMap(context, listing.location!),
+                  onPressed: () =>
+                      ListingDetailSheet.openStoreMap(ref, listing.location!),
                   icon: Icon(
                     Icons.directions_outlined,
                     size: 20,
@@ -377,47 +274,50 @@ class ListingCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: AppSpacing.md),
-          Wrap(
-            spacing: AppSpacing.sm,
-            runSpacing: AppSpacing.sm,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    isDonation
-                        ? 'GRATIS'
-                        : AppFormatters.formatRupiah(listing.discountedPrice),
-                    style: textTheme.titleMedium?.copyWith(
-                      color: isDonation
-                          ? colorScheme.tertiary
-                          : colorScheme.primary,
-                      fontWeight: FontWeight.w700,
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.sm,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      isDonation
+                          ? 'GRATIS'
+                          : AppFormatters.formatRupiah(listing.discountedPrice),
+                      style: textTheme.titleMedium?.copyWith(
+                        color: isDonation
+                            ? colorScheme.tertiary
+                            : colorScheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
-                  Text(
-                    _stockAndOriginalPriceLabel(
-                      remaining: listing.remainingQuantity,
-                      originalPrice: listing.originalPrice,
-                      isDonation: isDonation,
+                    Text(
+                      _stockAndOriginalPriceLabel(
+                        remaining: listing.remainingQuantity,
+                        originalPrice: listing.originalPrice,
+                        isDonation: isDonation,
+                      ),
+                      style: textTheme.labelSmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
                     ),
-                    style: textTheme.labelSmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-              _ListingActionButtons(
-                isDonation: isDonation,
-                canConvertToDonation: canConvertToDonation,
-                onConvertToDonation: onConvertToDonation,
-                onAllocateVolunteer: onAllocateVolunteer,
-                onAction: onAction,
-              ),
-            ],
+                  ],
+                ),
+                _ListingActionButtons(
+                  isDonation: isDonation,
+                  canConvertToDonation: canConvertToDonation,
+                  onConvertToDonation: onConvertToDonation,
+                  onAllocateVolunteer: onAllocateVolunteer,
+                  onAction: onAction,
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -497,6 +397,9 @@ class _ListingActionButtons extends ConsumerWidget {
     final isBusy = ref.watch(
       reservationNotifierProvider.select((state) => state.isLoading),
     );
+    final isListingBusy = ref.watch(
+      listingNotifierProvider.select((state) => state.isLoading),
+    );
 
     return Wrap(
       spacing: AppSpacing.sm,
@@ -504,7 +407,7 @@ class _ListingActionButtons extends ConsumerWidget {
       children: [
         if (onAllocateVolunteer != null)
           OutlinedButton(
-            onPressed: isBusy ? null : onAllocateVolunteer,
+            onPressed: (isBusy || isListingBusy) ? null : onAllocateVolunteer,
             style: OutlinedButton.styleFrom(
               visualDensity: VisualDensity.compact,
             ),
@@ -512,7 +415,7 @@ class _ListingActionButtons extends ConsumerWidget {
           ),
         if (canConvertToDonation && onConvertToDonation != null)
           OutlinedButton(
-            onPressed: isBusy ? null : onConvertToDonation,
+            onPressed: (isBusy || isListingBusy) ? null : onConvertToDonation,
             style: OutlinedButton.styleFrom(
               visualDensity: VisualDensity.compact,
             ),

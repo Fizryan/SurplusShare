@@ -1,11 +1,12 @@
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
-import 'package:surplus_share/core/config/app_map_config.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
 import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
+import 'package:surplus_share/core/shared/widgets/app_map_container.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/features/auth/presentation/widgets/auth_submit_button.dart';
 import 'package:surplus_share/features/location/domain/models/geo_point.dart';
@@ -96,7 +97,7 @@ class _PinnedLocationPickerSheetState
     final snack = ref.read(snackbarServiceProvider);
     if (ok) {
       snack.showSuccess('Titik lokasi tetap berhasil disimpan.');
-      Navigator.of(context).pop(true);
+      context.safePop(true);
     } else {
       snack.showError(
         ref.read(pinnedLocationNotifierProvider).failure?.message ??
@@ -110,7 +111,7 @@ class _PinnedLocationPickerSheetState
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final textTheme = theme.textTheme;
-    final role = ref.watch(currentClaimsProvider)?.role;
+    final role = ref.watch(currentClaimsProvider.select((c) => c?.role));
     final isRecipient = role == AppRole.verifiedRecipient;
     final isLoading = ref.watch(
       pinnedLocationNotifierProvider.select((s) => s.isLoading),
@@ -146,55 +147,36 @@ class _PinnedLocationPickerSheetState
               ),
             ),
             const SizedBox(height: AppSpacing.sm),
-            ClipRRect(
-              borderRadius: AppRadius.circular(AppRadius.lg),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colorScheme.surfaceContainerLow,
-                  border: Border.all(
-                    color: colorScheme.outlineVariant.withValues(alpha: 0.7),
-                  ),
-                  borderRadius: AppRadius.circular(AppRadius.lg),
-                ),
-                child: SizedBox(
-                  height: 220,
-                  child: FlutterMap(
-                    mapController: _mapController,
-                    options: MapOptions(
-                      initialCenter: _selectedPoint.toLatLng(),
-                      initialZoom: 15,
-                      onTap: (_, latLng) => _selectPoint(
-                        GeoPoint(
-                          latitude: latLng.latitude,
-                          longitude: latLng.longitude,
-                        ),
-                      ),
-                    ),
-                    children: [
-                      if (widget.enableNetworkTiles)
-                        TileLayer(
-                          urlTemplate: AppMapConfig.tileUrlTemplate,
-                          userAgentPackageName:
-                              AppMapConfig.userAgentPackageName,
-                        ),
-                      MarkerLayer(
-                        markers: [
-                          Marker(
-                            point: _selectedPoint.toLatLng(),
-                            width: 44,
-                            height: 44,
-                            child: Icon(
-                              Icons.location_pin,
-                              size: 40,
-                              color: colorScheme.error,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+            AppMapContainer(
+              height: 220,
+              mapController: _mapController,
+              enableNetworkTiles: widget.enableNetworkTiles,
+              options: MapOptions(
+                initialCenter: _selectedPoint.toLatLng(),
+                initialZoom: 15,
+                onTap: (_, latLng) => _selectPoint(
+                  GeoPoint(
+                    latitude: latLng.latitude,
+                    longitude: latLng.longitude,
                   ),
                 ),
               ),
+              layers: [
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: _selectedPoint.toLatLng(),
+                      width: 44,
+                      height: 44,
+                      child: Icon(
+                        Icons.location_pin,
+                        size: 40,
+                        color: colorScheme.error,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
             const SizedBox(height: AppSpacing.xs),
             Row(

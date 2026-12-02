@@ -144,5 +144,42 @@ void main() {
         expect(find.byType(LoginScreen), findsOneWidget);
       },
     );
+
+    testWidgets('redirects authenticated unknown deep-link path to /feed', (
+      tester,
+    ) async {
+      final jwt = _jwt(const {'sub': 'u3', 'role': 'consumer'});
+      when(() => repository.signInWithGoogle())
+          .thenAnswer((_) async => right(AuthTokens(accessToken: jwt)));
+
+      final container = ProviderContainer(
+        overrides: [authRepositoryProvider.overrideWithValue(repository)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const _RouterHost(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await container.read(authNotifierProvider.notifier).signInWithGoogle();
+      await tester.pumpAndSettle();
+
+      container.read(appRouterProvider).go('/unknown/deep-link');
+      await tester.pumpAndSettle();
+
+      expect(
+        container
+            .read(appRouterProvider)
+            .routerDelegate
+            .currentConfiguration
+            .uri
+            .path,
+        RouteEnum.feed.path,
+      );
+    });
   });
 }

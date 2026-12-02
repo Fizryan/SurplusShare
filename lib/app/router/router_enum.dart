@@ -39,6 +39,28 @@ enum RouteEnum {
     name: 'Reservasi',
     group: GroupCategory.shell,
   ),
+  xenditCheckout(
+    path: '/payments/checkout',
+    name: 'Pembayaran',
+    group: GroupCategory.shell,
+  ),
+  debugLogs(
+    path: '/admin/debug-logs',
+    name: 'Debug Logs',
+    group: GroupCategory.shell,
+    requiredPermission: {Permission.manageUserRoles},
+  ),
+  adminKycQueue(
+    path: '/admin/kyc-queue',
+    name: 'Antrean Verifikasi',
+    group: GroupCategory.shell,
+    requiredPermission: {Permission.reviewKyc},
+  ),
+  accountSetup(
+    path: '/account/setup',
+    name: 'Pengaturan Toko & Verifikasi',
+    group: GroupCategory.shell,
+  ),
   impact(path: '/impact', name: 'Dampak', group: GroupCategory.shell);
 
   new({

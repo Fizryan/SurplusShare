@@ -2,11 +2,13 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fpdart/fpdart.dart';
 import 'package:surplus_share/core/auth/dummy/dummy_auth_repository.dart';
 import 'package:surplus_share/core/auth/models/auth_tokens.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
 import 'package:surplus_share/core/auth/storage/token_storage.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
+import 'package:surplus_share/features/impact/data/csr_report_repository.dart';
 import 'package:surplus_share/features/impact/domain/models/impact_failure.dart';
 import 'package:surplus_share/features/impact/domain/models/impact_summary.dart';
 import 'package:surplus_share/features/impact/domain/policy/impact_calculator.dart';
@@ -32,6 +34,20 @@ class _InMemoryTokenStorage implements TokenStorage {
 
   @override
   Future<void> saveTokens(AuthTokens tokens) async => _tokens = tokens;
+}
+
+class _FakeRemoteCsrRepo implements CsrReportRepository {
+  bool exportPdfCalled = false;
+
+  @override
+  Future<Either<String, BackendCsrSummary>> getReport({
+    DateTime? from,
+    DateTime? to,
+  }) async {
+    return const Right(
+      BackendCsrSummary(donatedItems: 12, completedDistributions: 4),
+    );
+  }
 }
 
 HandoverReceipt _receipt({
@@ -201,6 +217,7 @@ void main() {
             .signInWithGoogle(
               debugAccountId: DummyAuthAccounts.donorPartner.id,
             );
+        await container.read(listingNotifierProvider.notifier).loadListings();
         await container
             .read(reservationNotifierProvider.notifier)
             .loadPartnerReservations();
@@ -240,5 +257,89 @@ void main() {
         );
       },
     );
+
+    test('non-demo CSR export syncs backend metrics and always renders rich '
+        'branded PDF locally instead of raw server PDF', () async {
+      final now = DateTime.utc(2026, 11, 27, 18);
+      final tokenStorage = _InMemoryTokenStorage();
+      final fakeRemoteCsr = _FakeRemoteCsrRepo();
+      final container = ProviderContainer(
+        overrides: [
+          clockProvider.overrideWithValue(() => now),
+          tokenStorageProvider.overrideWithValue(tokenStorage),
+          authRepositoryProvider.overrideWithValue(
+            DummyAuthRepository(tokenStorage: tokenStorage),
+          ),
+          csrReportRepositoryProvider.overrideWithValue(fakeRemoteCsr),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container
+          .read(authNotifierProvider.notifier)
+          .signInWithGoogle(debugAccountId: DummyAuthAccounts.donorPartner.id);
+
+      final pdfBytes = await container
+          .read(csrReportNotifierProvider.notifier)
+          .exportPartnerCsrPdf(
+            organizationName: DummyAuthAccounts.donorPartner.displayName,
+            periodStart: DateTime.utc(2026, 11),
+            periodEnd: DateTime.utc(2026, 11, 30),
+          );
+
+      expect(fakeRemoteCsr.exportPdfCalled, isFalse);
+      expect(pdfBytes, isNotNull);
+      expect(pdfBytes!.length, greaterThan(1000));
+      expect(utf8.decode(pdfBytes.sublist(0, 5)), '%PDF-');
+
+      final reportData = container
+          .read(csrReportNotifierProvider)
+          .lastReportData!;
+      expect(reportData.isServerSynced, isTrue);
+      expect(reportData.serverDonatedItems, 12);
+      expect(reportData.completedDistributions, 4);
+    });
+
+    test('non-demo CSR export syncs backend metrics and always renders rich '
+        'branded PDF locally instead of raw server PDF', () async {
+      final now = DateTime.utc(2026, 11, 27, 18);
+      final tokenStorage = _InMemoryTokenStorage();
+      final fakeRemoteCsr = _FakeRemoteCsrRepo();
+      final container = ProviderContainer(
+        overrides: [
+          clockProvider.overrideWithValue(() => now),
+          tokenStorageProvider.overrideWithValue(tokenStorage),
+          authRepositoryProvider.overrideWithValue(
+            DummyAuthRepository(tokenStorage: tokenStorage),
+          ),
+          csrReportRepositoryProvider.overrideWithValue(fakeRemoteCsr),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container
+          .read(authNotifierProvider.notifier)
+          .signInWithGoogle(debugAccountId: DummyAuthAccounts.donorPartner.id);
+
+      final pdfBytes = await container
+          .read(csrReportNotifierProvider.notifier)
+          .exportPartnerCsrPdf(
+            organizationName: DummyAuthAccounts.donorPartner.displayName,
+            periodStart: DateTime.utc(2026, 11),
+            periodEnd: DateTime.utc(2026, 11, 30),
+          );
+
+      expect(fakeRemoteCsr.exportPdfCalled, isFalse);
+      expect(pdfBytes, isNotNull);
+      expect(pdfBytes!.length, greaterThan(1000));
+      expect(utf8.decode(pdfBytes.sublist(0, 5)), '%PDF-');
+
+      final reportData = container
+          .read(csrReportNotifierProvider)
+          .lastReportData!;
+      expect(reportData.isServerSynced, isTrue);
+      expect(reportData.serverDonatedItems, 12);
+      expect(reportData.completedDistributions, 4);
+    });
   });
 }

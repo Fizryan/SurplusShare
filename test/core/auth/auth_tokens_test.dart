@@ -130,17 +130,9 @@ void main() {
       expect(items, hasLength(2));
       expect(items.first['id'], '1');
 
-      final paginated = ApiResponseParser.unwrapPaginated<String>(const {
-        'items': [
-          {'id': 'a'},
-        ],
-        'total': 25,
-        'page': 1,
-        'limit': 20,
-      }, (json) => json['id'] as String);
-      expect(paginated.items, ['a']);
-      expect(paginated.total, 25);
-      expect(paginated.hasMore, isTrue);
+      expect(ApiResponseParser.nonEmptyString('  hello  '), 'hello');
+      expect(ApiResponseParser.nonEmptyString('   '), isNull);
+      expect(ApiResponseParser.nonEmptyString(null), isNull);
     });
 
     test('extractErrorMessage includes first Zod detail when present', () {

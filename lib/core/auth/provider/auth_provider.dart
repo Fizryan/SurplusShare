@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:fpdart/fpdart.dart';
@@ -12,10 +15,13 @@ import 'package:surplus_share/core/auth/repository/auth_repository.dart';
 import 'package:surplus_share/core/auth/storage/token_storage.dart';
 import 'package:surplus_share/core/cache/local_cache_service.dart';
 import 'package:surplus_share/core/config/api_config.dart';
+import 'package:surplus_share/core/logging/debug_log_buffer.dart';
 import 'package:surplus_share/core/network/api_endpoints.dart';
 import 'package:surplus_share/core/network/api_response_parser.dart';
 import 'package:surplus_share/core/network/auth_interceptor.dart';
 import 'package:surplus_share/core/network/dio_client.dart';
+import 'package:surplus_share/core/permission/app_role.dart';
+import 'package:surplus_share/core/time/clock_provider.dart';
 import 'package:surplus_share/core/utils/constants/box_strings.dart';
 
 final apiConfigProvider = Provider<ApiConfig>((ref) {
@@ -23,7 +29,7 @@ final apiConfigProvider = Provider<ApiConfig>((ref) {
 });
 
 final flutterSecureStorageProvider = Provider<FlutterSecureStorage>((ref) {
-  return const FlutterSecureStorage();
+  return appSecureStorage;
 });
 
 final tokenStorageProvider = Provider<TokenStorage>((ref) {
@@ -59,6 +65,7 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
       googleAuthClient: hasGoogleOAuth
           ? ref.watch(googleAuthClientProvider)
           : null,
+      clock: ref.watch(clockProvider),
     );
   }
 
@@ -80,6 +87,7 @@ final authenticatedDioProvider = Provider<Dio>((ref) {
     interceptorBuilder: (_) => AuthInterceptor(
       tokenStorage: tokenStorage,
       onSessionExpired: () {
+        if (!ref.mounted) return;
         ref.read(authNotifierProvider.notifier).expireSession();
       },
     ),
@@ -154,13 +162,21 @@ class CustomDisplayNameNotifier extends Notifier<String?> {
       return 'Nama maksimal $maxLength karakter.';
     }
 
+    final existingCache = ref
+        .read(cacheStoreProvider)
+        .readJson(CacheKeys.displayNameOverrideFor(userId));
+    final originalGoogleName =
+        (existingCache?['originalName'] as String?)?.trim().isNotEmpty == true
+        ? (existingCache!['originalName'] as String).trim()
+        : ref.read(currentClaimsProvider)?.displayName?.trim();
+
     final config = ref.read(apiConfigProvider);
     if (!config.isDemoMode) {
       try {
         final response = await ref
             .read(authenticatedDioProvider)
             .patch<Map<String, dynamic>>(
-              ApiEndpoints.updateProfile,
+              ApiEndpoints.me,
               data: <String, dynamic>{'name': trimmed},
             );
         final data = response.data;
@@ -175,26 +191,59 @@ class CustomDisplayNameNotifier extends Notifier<String?> {
           e,
           'Gagal memperbarui nama profil.',
         );
-      } on Object catch (e) {
-        return e.toString();
+      } on Object {
+        return 'Gagal memperbarui nama profil. Silakan coba lagi.';
       }
     }
 
     if (!ref.mounted) return null;
     await ref.read(cacheStoreProvider).writeJson(
       CacheKeys.displayNameOverrideFor(userId),
-      <String, dynamic>{'name': trimmed},
+      <String, dynamic>{
+        'name': trimmed,
+        if (originalGoogleName != null && originalGoogleName.isNotEmpty)
+          'originalName': originalGoogleName,
+      },
     );
     if (!ref.mounted) return null;
     state = trimmed;
     return null;
   }
 
-  /// Clears any local custom display name override to revert to the Google
-  /// account name.
+  /// Clears any local custom display name override and reverts the backend
+  /// profile name to the original Google account name in production mode.
   Future<void> resetToGoogleName() async {
     final userId = ref.read(currentUserIdProvider);
     if (userId != null) {
+      final cached = ref
+          .read(cacheStoreProvider)
+          .readJson(CacheKeys.displayNameOverrideFor(userId));
+      final originalName = (cached?['originalName'] as String?)?.trim();
+      final config = ref.read(apiConfigProvider);
+      if (!config.isDemoMode &&
+          originalName != null &&
+          originalName.length >= minLength) {
+        try {
+          final response = await ref
+              .read(authenticatedDioProvider)
+              .patch<Map<String, dynamic>>(
+                ApiEndpoints.me,
+                data: <String, dynamic>{'name': originalName},
+              );
+          final data = response.data;
+          if (data != null && ref.mounted) {
+            final updatedClaims = JwtClaims.fromSessionUserJson(data);
+            if (updatedClaims != null) {
+              ref
+                  .read(authNotifierProvider.notifier)
+                  .updateClaims(updatedClaims);
+            }
+          }
+        } on Object {
+          // Best-effort revert on server; still clear local override.
+        }
+      }
+      if (!ref.mounted) return;
       await ref
           .read(cacheStoreProvider)
           .delete(CacheKeys.displayNameOverrideFor(userId));
@@ -205,8 +254,55 @@ class CustomDisplayNameNotifier extends Notifier<String?> {
 }
 
 class AuthNotifier extends Notifier<AuthState> {
+  bool _isRefreshingSession = false;
+
   @override
   AuthState build() => const AuthInitial();
+
+  /// Silently re-fetches `/api/v1/me` without entering [AuthLoading] so
+  /// role/KYC promotions (e.g. after Admin approves KYC) apply live without
+  /// forcing a logout or resetting navigation. Returns the new [AppRole] when
+  /// the role changed, or `null` otherwise.
+  Future<AppRole?> refreshSession() async {
+    final current = state;
+    if (current is! AuthAuthenticated || _isRefreshingSession) return null;
+    final startSubject = current.claims?.subject;
+    _isRefreshingSession = true;
+    try {
+      final result = await ref.read(authRepositoryProvider).restoreSession();
+      if (!ref.mounted) return null;
+      return result.fold<AppRole?>(
+        (failure) {
+          if (failure is UnauthorizedFailure) {
+            final latest = state;
+            if (latest is AuthAuthenticated &&
+                latest.claims?.subject == startSubject) {
+              expireSession();
+            }
+          }
+          return null;
+        },
+        (tokens) {
+          if (tokens == null) return null;
+          final latest = state;
+          if (latest is! AuthAuthenticated) return null;
+          if (latest.claims?.subject != startSubject) return null;
+          final previousClaims = latest.claims;
+          final nextClaims = _resolveClaims(tokens);
+          if (nextClaims == null) return null;
+          if (nextClaims != previousClaims) {
+            state = AuthAuthenticated(tokens: tokens, claims: nextClaims);
+          }
+          if (previousClaims?.role != nextClaims.role) {
+            return nextClaims.role;
+          }
+          return null;
+        },
+      );
+    } finally {
+      _isRefreshingSession = false;
+    }
+  }
 
   Future<void> restoreSession() async {
     state = const AuthLoading();
@@ -225,7 +321,9 @@ class AuthNotifier extends Notifier<AuthState> {
         }
 
         final claims = _resolveClaims(tokens);
-        if (claims != null && claims.isExpired) {
+        final now = ref.read(clockProvider)();
+        if (claims != null &&
+            claims.isExpiringSoon(buffer: Duration.zero, now: now)) {
           await ref.read(tokenStorageProvider).clearTokens();
           if (!ref.mounted) return;
           state = const AuthUnauthenticated(failure: UnauthorizedFailure());
@@ -266,8 +364,17 @@ class AuthNotifier extends Notifier<AuthState> {
 
   Future<void> logout() async {
     if (state is AuthLoading) return;
+    final cacheStore = ref.read(cacheStoreProvider);
     state = const AuthLoading();
     final result = await ref.read(authRepositoryProvider).logout();
+    try {
+      await cacheStore.clear();
+    } on Object {
+      // Best-effort cache cleanup on logout.
+    }
+    if (kDebugMode) {
+      DebugLogBuffer.instance.clear();
+    }
     if (!ref.mounted) return;
     state = result.fold(
       (failure) => AuthUnauthenticated(failure: failure),
@@ -278,13 +385,39 @@ class AuthNotifier extends Notifier<AuthState> {
   void updateClaims(JwtClaims claims) {
     final current = state;
     if (current is! AuthAuthenticated) return;
-    state = AuthAuthenticated(
-      tokens: current.tokens.copyWith(claims: claims),
-      claims: claims,
+    final mergedClaims = claims.mergeWith(current.claims);
+    final updatedTokens = current.tokens.copyWith(claims: mergedClaims);
+    state = AuthAuthenticated(tokens: updatedTokens, claims: mergedClaims);
+    unawaited(
+      ref
+          .read(tokenStorageProvider)
+          .saveTokens(updatedTokens)
+          .catchError((Object _) {}),
+    );
+  }
+
+  void updateHalalCertNumber(String? number) {
+    final current = state;
+    if (current is! AuthAuthenticated || current.claims == null) return;
+    final trimmed = number?.trim();
+    final updatedClaims = trimmed == null || trimmed.isEmpty
+        ? current.claims!.copyWith(clearHalalCertNumber: true)
+        : current.claims!.copyWith(halalCertNumber: trimmed);
+    final updatedTokens = current.tokens.copyWith(claims: updatedClaims);
+    state = AuthAuthenticated(tokens: updatedTokens, claims: updatedClaims);
+    unawaited(
+      ref
+          .read(tokenStorageProvider)
+          .saveTokens(updatedTokens)
+          .catchError((Object _) {}),
     );
   }
 
   void expireSession() {
+    unawaited(ref.read(cacheStoreProvider).clear().catchError((Object _) {}));
+    if (kDebugMode) {
+      DebugLogBuffer.instance.clear();
+    }
     state = const AuthUnauthenticated(failure: UnauthorizedFailure());
   }
 

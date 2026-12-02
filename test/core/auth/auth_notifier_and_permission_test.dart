@@ -47,12 +47,6 @@ void main() {
       expect(container.read(authNotifierProvider), const AuthInitial());
       expect(container.read(currentPermissionProvider), isEmpty);
       expect(container.read(currentUserIdProvider), isNull);
-      expect(
-        container.read(
-          hasPermissionProvider(Permission.browseDiscountListings),
-        ),
-        isFalse,
-      );
     });
 
     test('signInWithGoogle transitions to AuthAuthenticated and resolves '
@@ -80,18 +74,6 @@ void main() {
         container.read(currentPermissionProvider),
         equals({Permission.browseDiscountListings}),
       );
-      expect(
-        container.read(
-          hasPermissionProvider(Permission.browseDiscountListings),
-        ),
-        isTrue,
-      );
-      expect(
-        container.read(
-          hasAllPermissionProvider(const {Permission.browseDiscountListings}),
-        ),
-        isTrue,
-      );
     });
 
     test(
@@ -113,12 +95,6 @@ void main() {
 
         expect(ok, isTrue);
         expect(container.read(currentPermissionProvider), isEmpty);
-        expect(
-          container.read(
-            hasPermissionProvider(Permission.browseDiscountListings),
-          ),
-          isFalse,
-        );
       },
     );
 

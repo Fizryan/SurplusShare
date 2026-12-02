@@ -17,12 +17,17 @@ class BackendCsrSummary {
   });
 
   factory fromJson(Map<String, dynamic> json) {
+    final rawDonated = json['donatedItems'];
+    final rawCompleted = json['completedDistributions'];
     return BackendCsrSummary(
-      from: json['from'] as String?,
-      to: json['to'] as String?,
-      donatedItems: (json['donatedItems'] as num?)?.toInt() ?? 0,
-      completedDistributions:
-          (json['completedDistributions'] as num?)?.toInt() ?? 0,
+      from: json['from']?.toString(),
+      to: json['to']?.toString(),
+      donatedItems: rawDonated is num
+          ? rawDonated.toInt()
+          : (int.tryParse(rawDonated?.toString() ?? '') ?? 0),
+      completedDistributions: rawCompleted is num
+          ? rawCompleted.toInt()
+          : (int.tryParse(rawCompleted?.toString() ?? '') ?? 0),
     );
   }
 
@@ -48,11 +53,6 @@ class BackendCsrSummary {
 
 abstract interface class CsrReportRepository {
   Future<Either<String, BackendCsrSummary>> getReport({
-    DateTime? from,
-    DateTime? to,
-  });
-
-  Future<Either<String, Uint8List>> exportReportPdf({
     DateTime? from,
     DateTime? to,
   });
@@ -83,36 +83,8 @@ final class RemoteCsrReportRepository implements CsrReportRepository {
           'Gagal memuat ringkasan laporan CSR.',
         ),
       );
-    } on Object catch (e) {
-      return Left(e.toString());
-    }
-  }
-
-  @override
-  Future<Either<String, Uint8List>> exportReportPdf({
-    DateTime? from,
-    DateTime? to,
-  }) async {
-    try {
-      final response = await _dio.get<List<int>>(
-        ApiEndpoints.csrReportExport,
-        queryParameters: _buildQuery(from: from, to: to),
-        options: Options(responseType: ResponseType.bytes),
-      );
-      final data = response.data;
-      if (data == null || data.isEmpty) {
-        return const Left('File PDF laporan CSR kosong dari server.');
-      }
-      return Right(Uint8List.fromList(data));
-    } on DioException catch (e) {
-      return Left(
-        ApiResponseParser.extractErrorMessage(
-          e,
-          'Gagal mengunduh PDF laporan CSR.',
-        ),
-      );
-    } on Object catch (e) {
-      return Left(e.toString());
+    } on Object {
+      return const Left('Gagal memuat ringkasan laporan CSR.');
     }
   }
 

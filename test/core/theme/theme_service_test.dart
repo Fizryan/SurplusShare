@@ -18,29 +18,20 @@ void main() {
   });
 
   group('ThemeService', () {
-    test('returns saved dark mode and green color', () {
+    test('returns saved dark mode', () {
       when(() => box.get(HiveKeys.themeMode)).thenReturn(ThemeMode.dark.name);
-      when(() => box.get(HiveKeys.themeColor))
-          .thenReturn(AppThemeColor.green.name);
 
       final state = service.getThemeState();
 
-      expect(
-        state,
-        const ThemeState(mode: ThemeMode.dark, color: AppThemeColor.green),
-      );
+      expect(state, const ThemeState(mode: ThemeMode.dark));
     });
 
     test('safely falls back to defaults when box contains corrupted types', () {
       when(() => box.get(HiveKeys.themeMode)).thenReturn(12345);
-      when(() => box.get(HiveKeys.themeColor)).thenReturn(true);
 
       final state = service.getThemeState();
 
-      expect(
-        state,
-        const ThemeState(mode: ThemeMode.system, color: AppThemeColor.green),
-      );
+      expect(state, const ThemeState(mode: ThemeMode.system));
     });
   });
 }

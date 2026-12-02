@@ -24,6 +24,9 @@ class Reservation {
     this.pickupPin,
     this.failedPinAttempts = 0,
     this.receipt,
+    this.reviewId,
+    this.listingImageUrl,
+    this.cancelledById,
   });
 
   factory fromJson(Map<String, dynamic> json) {
@@ -33,7 +36,9 @@ class Reservation {
         ? rawOrderCode.trim()
         : deriveOrderCode(id);
 
-    final rawChannel = json['channel'] as String?;
+    final rawChannel =
+        (json['listingChannel'] ?? json['listing_channel'] ?? json['channel'])
+            as String?;
     final channel = rawChannel != null && rawChannel.trim().isNotEmpty
         ? ListingChannel.fromApiValue(rawChannel)
         : (orderCode.startsWith('DN-')
@@ -41,19 +46,23 @@ class Reservation {
               : ListingChannel.discount);
 
     final rawStatus = json['status'] as String?;
-    final createdAt = DateTime.parse(
-      (json['createdAt'] ?? json['created_at']) as String,
-    ).toUtc();
+    final createdAt =
+        DateTime.tryParse(
+          (json['createdAt'] ?? json['created_at'])?.toString() ?? '',
+        )?.toUtc() ??
+        DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
     final rawWindow = json['pickupWindow'] ?? json['pickup_window'];
-    final rawPickupBy = (json['pickupBy'] ?? json['pickup_by']) as String?;
+    final rawPickupBy = (json['pickupBy'] ?? json['pickup_by'])?.toString();
     final pickupWindow = rawWindow is Map
         ? PickupWindow.fromJson(Map<String, dynamic>.from(rawWindow))
         : PickupWindow(
             start: createdAt,
-            end: rawPickupBy != null
-                ? DateTime.parse(rawPickupBy).toUtc()
-                : createdAt.add(const Duration(hours: 2)),
+            end:
+                (rawPickupBy != null
+                    ? DateTime.tryParse(rawPickupBy)?.toUtc()
+                    : null) ??
+                createdAt.add(const Duration(hours: 2)),
           );
 
     final rawPayment = json['paymentSession'] ?? json['payment_session'];
@@ -97,8 +106,15 @@ class Reservation {
       receipt: rawReceipt is Map
           ? HandoverReceipt.fromJson(Map<String, dynamic>.from(rawReceipt))
           : null,
+      reviewId: (json['reviewId'] ?? json['review_id']) as String?,
+      listingImageUrl:
+          (json['listingImageUrl'] ?? json['listing_image_url']) as String?,
+      cancelledById:
+          (json['cancelledById'] ?? json['cancelled_by_id']) as String?,
     );
   }
+
+  static const Duration defaultPaymentTimeout = Duration(minutes: 15);
 
   final String id;
   final String? _orderCode;
@@ -118,15 +134,29 @@ class Reservation {
   final String? pickupPin;
   final int failedPinAttempts;
   final HandoverReceipt? receipt;
+  final String? reviewId;
+  final String? listingImageUrl;
+  final String? cancelledById;
+
+  /// Deadline by which a `pendingPayment` reservation must be paid before it
+  /// expires and is automatically cancelled to release held stock.
+  DateTime get paymentExpiresAt {
+    final sessionExpiry = paymentSession?.expiresAt.toUtc();
+    if (sessionExpiry != null) return sessionExpiry;
+    final defaultExpiry = createdAt.toUtc().add(defaultPaymentTimeout);
+    final pickupEnd = pickupWindow.end.toUtc();
+    return defaultExpiry.isBefore(pickupEnd) ? defaultExpiry : pickupEnd;
+  }
 
   ReservationStatus effectiveStatus({DateTime? now}) {
+    final reference = (now ?? DateTime.now()).toUtc();
     if (status == ReservationStatus.pendingPayment &&
-        (paymentSession?.isExpired(now: now) ?? false)) {
+        !reference.isBefore(paymentExpiresAt)) {
       return ReservationStatus.expired;
     }
     if ((status == ReservationStatus.pendingPayment ||
             status == ReservationStatus.confirmed) &&
-        pickupWindow.isExpired(now: now)) {
+        pickupWindow.isExpired(now: reference)) {
       return ReservationStatus.expired;
     }
     return status;
@@ -152,6 +182,9 @@ class Reservation {
     bool clearPickupPin = false,
     int? failedPinAttempts,
     HandoverReceipt? receipt,
+    String? reviewId,
+    String? listingImageUrl,
+    String? cancelledById,
   }) {
     return Reservation(
       id: id,
@@ -170,6 +203,9 @@ class Reservation {
       pickupPin: clearPickupPin ? null : (pickupPin ?? this.pickupPin),
       failedPinAttempts: failedPinAttempts ?? this.failedPinAttempts,
       receipt: receipt ?? this.receipt,
+      reviewId: reviewId ?? this.reviewId,
+      listingImageUrl: listingImageUrl ?? this.listingImageUrl,
+      cancelledById: cancelledById ?? this.cancelledById,
     );
   }
 
@@ -192,7 +228,10 @@ class Reservation {
         other.paymentSession == paymentSession &&
         other.pickupPin == pickupPin &&
         other.failedPinAttempts == failedPinAttempts &&
-        other.receipt == receipt;
+        other.receipt == receipt &&
+        other.reviewId == reviewId &&
+        other.listingImageUrl == listingImageUrl &&
+        other.cancelledById == cancelledById;
   }
 
   @override
@@ -213,6 +252,9 @@ class Reservation {
     pickupPin,
     failedPinAttempts,
     receipt,
+    reviewId,
+    listingImageUrl,
+    cancelledById,
   );
 
   @override

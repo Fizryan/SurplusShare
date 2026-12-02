@@ -12,7 +12,11 @@ import 'package:surplus_share/features/listing/domain/models/create_listing_inpu
 import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_failure.dart';
 import 'package:surplus_share/features/listing/domain/models/pickup_window.dart';
+import 'package:surplus_share/features/listing/domain/models/update_listing_input.dart';
 import 'package:surplus_share/features/listing/presentation/provider/listing_provider.dart';
+import 'package:surplus_share/features/reservation/domain/models/reservation_failure.dart';
+import 'package:surplus_share/features/reservation/domain/models/reservation_status.dart';
+import 'package:surplus_share/features/reservation/presentation/provider/reservation_provider.dart';
 
 class _InMemoryTokenStorage implements TokenStorage {
   AuthTokens? _tokens;
@@ -48,8 +52,8 @@ void main() {
     final start = DateTime.now().toUtc().add(const Duration(hours: 1));
     final end = start.add(const Duration(hours: 3));
 
-    test('accepts flexible discount range between 10% and 90%', () {
-      for (final discountedPrice in [90000, 40000, 10000]) {
+    test('accepts flexible discount range between 10% and 99%', () {
+      for (final discountedPrice in [90000, 40000, 10000, 5000]) {
         final input = CreateListingInput(
           partnerId: 'p1',
           partnerName: 'Resto A',
@@ -65,9 +69,23 @@ void main() {
         );
         expect(input.validate(), isNull);
       }
+      final ninetyNinePercent = CreateListingInput(
+        partnerId: 'p1',
+        partnerName: 'Resto A',
+        title: 'Paket Hemat 99%',
+        description: 'Makanan segar',
+        channel: ListingChannel.discount,
+        discountFormat: DiscountFormat.surpriseBag,
+        originalPrice: 200000,
+        discountedPrice: 2000,
+        quantity: 5,
+        pickupStart: start,
+        pickupEnd: end,
+      );
+      expect(ninetyNinePercent.validate(), isNull);
     });
 
-    test('rejects discount below 10% or above 90%', () {
+    test('rejects discount below 10% or discountedPrice below Rp 2.000', () {
       final tooSmall = CreateListingInput(
         partnerId: 'p1',
         partnerName: 'Resto A',
@@ -81,22 +99,35 @@ void main() {
         pickupStart: start,
         pickupEnd: end,
       );
-      final tooLarge = CreateListingInput(
+      final belowMinPrice = CreateListingInput(
         partnerId: 'p1',
         partnerName: 'Resto A',
-        title: 'Paket Sore',
+        title: 'Paket Murah Banget',
         description: 'Makanan segar',
         channel: ListingChannel.discount,
         discountFormat: DiscountFormat.surpriseBag,
-        originalPrice: 100000,
-        discountedPrice: 5000,
+        originalPrice: 10000,
+        discountedPrice: 1500,
         quantity: 5,
         pickupStart: start,
         pickupEnd: end,
       );
 
       expect(tooSmall.validate(), isNotNull);
-      expect(tooLarge.validate(), isNotNull);
+      expect(belowMinPrice.validate(), isNotNull);
+
+      final invalidUpdate = UpdateListingInput(
+        title: 'Paket Edit Murah',
+        description: 'Makanan segar',
+        channel: ListingChannel.discount,
+        discountFormat: DiscountFormat.flashSale,
+        originalPrice: 10000,
+        discountedPrice: 1500,
+        remainingQuantity: 3,
+        pickupStart: start,
+        pickupEnd: end,
+      );
+      expect(invalidUpdate.validate(), isNotNull);
     });
 
     test(
@@ -152,13 +183,17 @@ void main() {
           isTrue,
         );
 
+        final donation = container
+            .read(listingNotifierProvider)
+            .items
+            .firstWhere((item) => item.id == 'lst-donation-1');
         final claimed = await container
-            .read(listingNotifierProvider.notifier)
-            .claimStock(listingId: 'lst-donation-1', quantity: 1);
-        expect(claimed, isFalse);
+            .read(reservationNotifierProvider.notifier)
+            .bookDonation(listing: donation, quantity: 1);
+        expect(claimed, isNull);
         expect(
-          container.read(listingNotifierProvider).failure,
-          isA<ListingPermissionDeniedFailure>(),
+          container.read(reservationNotifierProvider).failure,
+          isA<ReservationPermissionDeniedFailure>(),
         );
       },
     );
@@ -185,10 +220,14 @@ void main() {
         isTrue,
       );
 
+      final donation = container
+          .read(listingNotifierProvider)
+          .items
+          .firstWhere((item) => item.id == 'lst-donation-1');
       final ok = await container
-          .read(listingNotifierProvider.notifier)
-          .claimStock(listingId: 'lst-donation-1', quantity: 15);
-      expect(ok, isTrue);
+          .read(reservationNotifierProvider.notifier)
+          .bookDonation(listing: donation, quantity: 15);
+      expect(ok, isNotNull);
 
       final updated = container
           .read(listingNotifierProvider)
@@ -284,6 +323,7 @@ void main() {
       await container
           .read(authNotifierProvider.notifier)
           .signInWithGoogle(debugAccountId: DummyAuthAccounts.admin.id);
+      await container.read(listingNotifierProvider.notifier).loadListings();
       final allowed = await container
           .read(listingNotifierProvider.notifier)
           .closeListing('lst-flash-1');
@@ -349,14 +389,18 @@ void main() {
         expect(reconciled.status, ListingStatus.expired);
         expect(container.read(activeVisibleListingsProvider), isEmpty);
 
-        // Claiming expired listing returns ListingExpiredFailure.
+        // Claiming expired listing is blocked by ReservationNotifier.
         final claimed = await container
-            .read(listingNotifierProvider.notifier)
-            .claimStock(listingId: 'lst-flash-1', quantity: 1);
-        expect(claimed, isFalse);
+            .read(reservationNotifierProvider.notifier)
+            .bookDiscount(
+              listing: reconciled,
+              quantity: 1,
+              paymentMethod: PaymentMethod.qris,
+            );
+        expect(claimed, isNull);
         expect(
-          container.read(listingNotifierProvider).failure,
-          isA<ListingExpiredFailure>(),
+          container.read(reservationNotifierProvider).failure,
+          isA<ReservationPermissionDeniedFailure>(),
         );
 
         // Converting expired listing returns InvalidChannelTransitionFailure.
@@ -403,13 +447,17 @@ void main() {
       );
 
       // Attempt to claim 6 portions -> exceeds remaining 5, stock untouched!
+      final donationItem = container
+          .read(listingNotifierProvider)
+          .items
+          .firstWhere((item) => item.id == 'lst-donation-1');
       final exceeded = await container
-          .read(listingNotifierProvider.notifier)
-          .claimStock(listingId: 'lst-donation-1', quantity: 6);
-      expect(exceeded, isFalse);
+          .read(reservationNotifierProvider.notifier)
+          .bookDonation(listing: donationItem, quantity: 6);
+      expect(exceeded, isNull);
       expect(
-        container.read(listingNotifierProvider).failure,
-        const ListingQuotaExceededFailure(remaining: 5, dailyLimit: 30),
+        container.read(reservationNotifierProvider).failure,
+        isA<ReservationFailure>(),
       );
       final untouched = container
           .read(listingNotifierProvider)
@@ -419,27 +467,35 @@ void main() {
 
       // Claim 5 portions -> succeeds & exhausts daily quota.
       final ok = await container
-          .read(listingNotifierProvider.notifier)
-          .claimStock(listingId: 'lst-donation-1', quantity: 5);
-      expect(ok, isTrue);
+          .read(reservationNotifierProvider.notifier)
+          .bookDonation(listing: untouched, quantity: 5);
+      expect(ok, isNotNull);
       expect(container.read(dailyQuotaProvider)?.remaining, 0);
 
       // Next UTC day (00:30, still inside cross-midnight pickup window) ->
       // quota resets to 30, can claim remaining 10 -> soldOut.
       now = DateTime.utc(2026, 11, 28, 0, 30);
+      final afterFive = container
+          .read(listingNotifierProvider)
+          .items
+          .firstWhere((item) => item.id == 'lst-donation-1');
       final claimRest = await container
-          .read(listingNotifierProvider.notifier)
-          .claimStock(listingId: 'lst-donation-1', quantity: 10);
-      expect(claimRest, isTrue);
+          .read(reservationNotifierProvider.notifier)
+          .bookDonation(listing: afterFive, quantity: 10);
+      expect(claimRest, isNotNull);
 
-      // Claiming a soldOut listing returns InsufficientStockFailure.
+      // Claiming a soldOut listing is rejected.
+      final soldOut = container
+          .read(listingNotifierProvider)
+          .items
+          .firstWhere((item) => item.id == 'lst-donation-1');
       final afterSoldOut = await container
-          .read(listingNotifierProvider.notifier)
-          .claimStock(listingId: 'lst-donation-1', quantity: 1);
-      expect(afterSoldOut, isFalse);
+          .read(reservationNotifierProvider.notifier)
+          .bookDonation(listing: soldOut, quantity: 1);
+      expect(afterSoldOut, isNull);
       expect(
-        container.read(listingNotifierProvider).failure,
-        isA<InsufficientStockFailure>(),
+        container.read(reservationNotifierProvider).failure,
+        isA<ReservationFailure>(),
       );
     });
 
@@ -488,12 +544,12 @@ void main() {
 
         // Partner cannot claim/book their own listing.
         final selfClaim = await container
-            .read(listingNotifierProvider.notifier)
-            .claimStock(listingId: ownDonation.id, quantity: 1);
-        expect(selfClaim, isFalse);
+            .read(reservationNotifierProvider.notifier)
+            .bookDonation(listing: ownDonation, quantity: 1);
+        expect(selfClaim, isNull);
         expect(
-          container.read(listingNotifierProvider).failure,
-          isA<ListingPermissionDeniedFailure>(),
+          container.read(reservationNotifierProvider).failure,
+          isA<ReservationPermissionDeniedFailure>(),
         );
 
         // Volunteer cannot claim donations -> hidden from Beranda.

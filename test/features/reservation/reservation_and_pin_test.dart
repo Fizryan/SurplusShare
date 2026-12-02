@@ -416,5 +416,56 @@ void main() {
         expect(handedOver, isTrue);
       },
     );
+
+    test(
+      'loadMyReservations does not overwrite partnerItems for donor partners',
+      () async {
+        final now = DateTime.utc(2026, 11, 27, 18);
+        final container = _createContainer(() => now);
+        addTearDown(container.dispose);
+
+        // Consumer books & confirms a partner listing.
+        await container
+            .read(authNotifierProvider.notifier)
+            .signInWithGoogle(debugAccountId: DummyAuthAccounts.consumer.id);
+        await container.read(listingNotifierProvider.notifier).loadListings();
+        final flashListing = container
+            .read(listingNotifierProvider)
+            .items
+            .firstWhere((item) => item.id == 'lst-flash-1');
+        final booked = await container
+            .read(reservationNotifierProvider.notifier)
+            .bookDiscount(
+              listing: flashListing,
+              quantity: 1,
+              paymentMethod: PaymentMethod.qris,
+            );
+        expect(booked, isNotNull);
+        await container
+            .read(reservationNotifierProvider.notifier)
+            .confirmPayment(booked!.id);
+
+        // Partner loads incoming orders, then switches to "Saya" (myItems).
+        await container
+            .read(authNotifierProvider.notifier)
+            .signInWithGoogle(
+              debugAccountId: DummyAuthAccounts.donorPartner.id,
+            );
+        await container
+            .read(reservationNotifierProvider.notifier)
+            .loadPartnerReservations();
+        expect(
+          container.read(reservationNotifierProvider).partnerItems,
+          isNotEmpty,
+        );
+
+        await container
+            .read(reservationNotifierProvider.notifier)
+            .loadMyReservations();
+        final state = container.read(reservationNotifierProvider);
+        expect(state.partnerItems.any((r) => r.id == booked.id), isTrue);
+        expect(state.myItems, isEmpty);
+      },
+    );
   });
 }

@@ -3,11 +3,10 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
+import 'package:surplus_share/core/shared/widgets/app_submit_button.dart';
 import 'package:surplus_share/core/shared/widgets/handover_qr_sheet.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/core/utils/handover_qr_codec.dart';
-import 'package:surplus_share/features/auth/presentation/widgets/auth_submit_button.dart';
-import 'package:surplus_share/features/reservation/domain/policy/reservation_policy.dart';
 
 /// Shared banner displaying a 6-digit handover PIN with QR modal and copy CTA.
 class HandoverPinBanner extends StatelessWidget {
@@ -123,10 +122,6 @@ class HandoverPinFormSection extends StatelessWidget {
     super.key,
   });
 
-  static final RegExp _pinRegex = RegExp(
-    '^\\d{${ReservationPolicy.pinLength}}\$',
-  );
-
   final TextEditingController controller;
   final String fieldLabel;
   final String buttonLabel;
@@ -137,18 +132,21 @@ class HandoverPinFormSection extends StatelessWidget {
   final Key? pasteKey;
   final Key? submitKey;
 
-  /// Parses clipboard QR text (`ORDER_CODE|PIN`), validates optional
-  /// [expectedOrderCode], and fills [controller] on success.
-  /// Returns `(ok, message)` for user feedback.
-  static Future<({bool ok, String message})> pasteQrFromClipboard({
-    required TextEditingController controller,
+  /// Parses clipboard QR text (`ORDER_CODE|PIN`) and validates optional
+  /// [expectedOrderCode]. Returns `(ok, message, pin)` so callers can safely
+  /// assign [TextEditingController.text] after checking `mounted`.
+  static Future<({bool ok, String message, String? pin})> pasteQrFromClipboard({
     String? expectedOrderCode,
   }) async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final raw = data?.text?.trim() ?? '';
     final decoded = HandoverQrCodec.decode(raw);
     if (decoded == null) {
-      return (ok: false, message: 'Clipboard bukan format Kode QR (KODE|PIN).');
+      return (
+        ok: false,
+        message: 'Clipboard bukan format Kode QR (KODE|PIN).',
+        pin: null,
+      );
     }
     if (expectedOrderCode != null &&
         decoded.orderCode != expectedOrderCode.toUpperCase()) {
@@ -157,12 +155,13 @@ class HandoverPinFormSection extends StatelessWidget {
         message:
             'Kode pesanan QR (#${decoded.orderCode}) tidak cocok dengan '
             '#$expectedOrderCode.',
+        pin: null,
       );
     }
-    controller.text = decoded.pin;
     return (
       ok: true,
       message: 'PIN diisi otomatis dari Kode QR #${decoded.orderCode}.',
+      pin: decoded.pin,
     );
   }
 
@@ -178,16 +177,16 @@ class HandoverPinFormSection extends StatelessWidget {
           enabled: !isLoading,
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          maxLength: ReservationPolicy.pinLength,
+          maxLength: HandoverQrCodec.pinLength,
           decoration: InputDecoration(
             labelText: fieldLabel,
             prefixIcon: const Icon(Icons.pin_outlined),
           ),
           validator: (value) {
             final digits = value?.trim() ?? '';
-            if (!_pinRegex.hasMatch(digits)) {
+            if (!HandoverQrCodec.pinRegex.hasMatch(digits)) {
               return 'PIN harus terdiri dari '
-                  '${ReservationPolicy.pinLength} digit angka.';
+                  '${HandoverQrCodec.pinLength} digit angka.';
             }
             return null;
           },
@@ -203,7 +202,7 @@ class HandoverPinFormSection extends StatelessWidget {
           ),
         ),
         const SizedBox(height: AppSpacing.md),
-        AuthSubmitButton(
+        AppSubmitButton(
           key: submitKey,
           label: buttonLabel,
           isLoading: isLoading,

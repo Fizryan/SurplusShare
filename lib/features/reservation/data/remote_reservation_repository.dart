@@ -95,8 +95,12 @@ class RemoteReservationRepository implements ReservationRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(ReservationValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const ReservationValidationFailure(
+          'Gagal memproses data reservasi. Silakan coba lagi.',
+        ),
+      );
     }
   }
 
@@ -109,7 +113,7 @@ class RemoteReservationRepository implements ReservationRepository {
         ApiEndpoints.reservationPin(reservationId),
       );
       final map = ApiResponseParser.unwrapMap(response.data);
-      final pin = (map['pin'] as String?)?.trim();
+      final pin = map['pin']?.toString().trim();
       if (pin == null || pin.isEmpty) {
         return left(
           const ReservationValidationFailure('PIN tidak ditemukan di respons.'),
@@ -118,21 +122,13 @@ class RemoteReservationRepository implements ReservationRepository {
       return right(pin);
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(ReservationValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const ReservationValidationFailure(
+          'Gagal memproses data reservasi. Silakan coba lagi.',
+        ),
+      );
     }
-  }
-
-  @override
-  Future<Either<ReservationFailure, Reservation>> unlockPickupPin({
-    required String reservationId,
-  }) {
-    return _postSingle(ApiEndpoints.unlockReservationPin(reservationId));
-  }
-
-  @override
-  Future<Either<ReservationFailure, List<HandoverReceipt>>> getMyReceipts() {
-    return _getReceipts(ApiEndpoints.myReceipts);
   }
 
   @override
@@ -157,8 +153,12 @@ class RemoteReservationRepository implements ReservationRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(ReservationValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const ReservationValidationFailure(
+          'Gagal memproses data reservasi. Silakan coba lagi.',
+        ),
+      );
     }
   }
 
@@ -175,8 +175,12 @@ class RemoteReservationRepository implements ReservationRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(ReservationValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const ReservationValidationFailure(
+          'Gagal memproses data reservasi. Silakan coba lagi.',
+        ),
+      );
     }
   }
 
@@ -193,8 +197,32 @@ class RemoteReservationRepository implements ReservationRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(ReservationValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const ReservationValidationFailure(
+          'Gagal memproses data reservasi. Silakan coba lagi.',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<Either<ReservationFailure, Unit>> unlockPickupPin({
+    required String reservationId,
+  }) async {
+    try {
+      await _dio.post<dynamic>(
+        ApiEndpoints.unlockReservationPin(reservationId),
+      );
+      return right(unit);
+    } on DioException catch (e) {
+      return left(_mapError(e));
+    } on Object {
+      return left(
+        const ReservationValidationFailure(
+          'Gagal membuka kunci PIN reservasi. Silakan coba lagi.',
+        ),
+      );
     }
   }
 

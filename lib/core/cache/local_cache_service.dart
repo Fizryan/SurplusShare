@@ -58,7 +58,7 @@ class HiveCacheStore implements CacheStore {
           // Keep recently-expired entries available for offline `allowStale`
           // reads, but evict entries stale for >24h so cacheBox stays bounded.
           if (nowMs - expiresAtMs >= const Duration(hours: 24).inMilliseconds) {
-            unawaited(_box.delete(key));
+            unawaited(_box.delete(key).catchError((Object _) {}));
           }
           return null;
         }

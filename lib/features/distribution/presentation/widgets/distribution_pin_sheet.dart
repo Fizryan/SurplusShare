@@ -1,12 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
-import 'package:surplus_share/core/shared/widgets/handover_pin_widgets.dart';
+import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/features/distribution/presentation/provider/distribution_provider.dart';
 
 enum DistributionPinMode { pickup, delivery, selfPickup }
 
+/// Unified 1-tap distribution handover confirmation sheet aligned with
+/// OpenAPI 3.1.0 across both Demo and Production modes (distribution pickup
+/// and delivery endpoints do not require a separate PIN).
 class DistributionPinSheet extends ConsumerStatefulWidget {
   const new({
     required this.taskId,
@@ -29,47 +33,21 @@ class DistributionPinSheet extends ConsumerStatefulWidget {
 }
 
 class _DistributionPinSheetState extends ConsumerState<DistributionPinSheet> {
-  final _formKey = GlobalKey<FormState>();
-  final _pinController = TextEditingController();
-
-  @override
-  void dispose() {
-    _pinController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pasteFromQr() async {
-    final res = await HandoverPinFormSection.pasteQrFromClipboard(
-      controller: _pinController,
-      expectedOrderCode: widget.orderCode,
-    );
-    if (!mounted) return;
-    final snack = ref.read(snackbarServiceProvider);
-    if (res.ok) {
-      snack.showInfo(res.message);
-    } else {
-      snack.showError(res.message);
-    }
-  }
-
   Future<void> _submit() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
-
     final notifier = ref.read(distributionNotifierProvider.notifier);
-    final pin = _pinController.text.trim();
 
     final ok = switch (widget.mode) {
       DistributionPinMode.pickup => await notifier.markPickedUp(
         taskId: widget.taskId,
-        pin: pin,
+        pin: '',
       ),
       DistributionPinMode.delivery => await notifier.markDelivered(
         taskId: widget.taskId,
-        pin: pin,
+        pin: '',
       ),
       DistributionPinMode.selfPickup => await notifier.completeSelfPickup(
         taskId: widget.taskId,
-        pin: pin,
+        pin: '',
       ),
     };
     if (!mounted) return;
@@ -78,37 +56,45 @@ class _DistributionPinSheetState extends ConsumerState<DistributionPinSheet> {
     if (ok) {
       final successText = switch (widget.mode) {
         DistributionPinMode.pickup =>
-          'PIN Pickup valid! Silakan antar paket ke penerima.',
+          'Pickup dikonfirmasi! Silakan antar paket ke penerima.',
         DistributionPinMode.delivery =>
-          'PIN Terima valid! Distribusi selesai diserahkan.',
+          'Pengantaran selesai! Paket telah diterima lembaga tujuan.',
         DistributionPinMode.selfPickup =>
-          'PIN valid! Paket berhasil diambil langsung dari toko.',
+          'Pengambilan selesai! Paket berhasil diambil langsung dari toko.',
       };
       snack.showSuccess(successText);
-      Navigator.of(context).pop(true);
+      context.safePop(true);
     } else {
       snack.showError(
         ref.read(distributionNotifierProvider).failure?.message ??
-            'Verifikasi PIN distribusi gagal.',
+            'Konfirmasi serah terima distribusi gagal.',
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
     final isLoading = ref.watch(
       distributionNotifierProvider.select((s) => s.isLoading),
     );
     final title = switch (widget.mode) {
-      DistributionPinMode.pickup => 'Verifikasi PIN Pickup Toko',
-      DistributionPinMode.delivery => 'Verifikasi PIN Penerima Donasi',
-      DistributionPinMode.selfPickup => 'Verifikasi PIN Ambil Sendiri',
+      DistributionPinMode.pickup => 'Konfirmasi Pickup dari Toko',
+      DistributionPinMode.delivery => 'Konfirmasi Paket Diterima',
+      DistributionPinMode.selfPickup => 'Konfirmasi Ambil Sendiri',
     };
-    final fieldLabel = switch (widget.mode) {
-      DistributionPinMode.pickup ||
-      DistributionPinMode.selfPickup => 'Masukkan 6 Digit PIN dari Mitra Toko',
+    final description = switch (widget.mode) {
+      DistributionPinMode.pickup =>
+        'Pastikan paket makanan sudah Anda terima dari '
+            '${widget.counterpartyName} dalam kondisi baik sebelum diantar.',
       DistributionPinMode.delivery =>
-        'Masukkan 6 Digit PIN dari Panti / Penerima',
+        'Pastikan seluruh porsi sudah diserahkan langsung kepada '
+            '${widget.counterpartyName}.',
+      DistributionPinMode.selfPickup =>
+        'Pastikan seluruh porsi telah diterima langsung dari '
+            '${widget.counterpartyName}.',
     };
     final buttonLabel = switch (widget.mode) {
       DistributionPinMode.pickup => 'Konfirmasi Pickup Paket',
@@ -123,20 +109,68 @@ class _DistributionPinSheetState extends ConsumerState<DistributionPinSheet> {
       title: title,
       subtitle:
           '$codePrefix${widget.listingTitle} • ${widget.counterpartyName}',
-      child: Form(
-        key: _formKey,
-        autovalidateMode: AutovalidateMode.onUserInteraction,
-        child: HandoverPinFormSection(
-          controller: _pinController,
-          fieldLabel: fieldLabel,
-          buttonLabel: buttonLabel,
-          isLoading: isLoading,
-          inputKey: const Key('distribution_pin_input'),
-          pasteKey: const Key('distribution_pin_paste_qr'),
-          submitKey: const Key('distribution_pin_submit'),
-          onPasteQr: _pasteFromQr,
-          onSubmit: _submit,
-        ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            decoration: BoxDecoration(
+              color: colorScheme.surfaceContainerLow,
+              borderRadius: AppRadius.circular(AppRadius.md),
+              border: Border.all(color: colorScheme.outlineVariant),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.verified_outlined,
+                  size: 20,
+                  color: colorScheme.primary,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Text(
+                    description,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: isLoading ? null : () => context.safePop(false),
+                  child: const Text('Batal'),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                flex: 2,
+                child: FilledButton.icon(
+                  key: const Key('distribution_pin_submit'),
+                  onPressed: isLoading ? null : _submit,
+                  icon: isLoading
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(
+                          Icons.check_circle_outline_rounded,
+                          size: 18,
+                        ),
+                  label: Text(buttonLabel),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

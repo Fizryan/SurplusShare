@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/features/auth/presentation/widgets/auth_submit_button.dart';
+import 'package:surplus_share/features/feedback/domain/models/food_safety_feedback.dart';
 import 'package:surplus_share/features/feedback/presentation/provider/feedback_provider.dart';
 
 class SubmitFeedbackSheet extends ConsumerStatefulWidget {
@@ -13,6 +15,7 @@ class SubmitFeedbackSheet extends ConsumerStatefulWidget {
     required this.partnerId,
     required this.partnerName,
     required this.itemTitle,
+    this.source = ReviewSource.reservation,
     super.key,
   });
 
@@ -21,6 +24,7 @@ class SubmitFeedbackSheet extends ConsumerStatefulWidget {
   final String partnerId;
   final String partnerName;
   final String itemTitle;
+  final ReviewSource source;
 
   @override
   ConsumerState<SubmitFeedbackSheet> createState() =>
@@ -48,6 +52,7 @@ class _SubmitFeedbackSheetState extends ConsumerState<SubmitFeedbackSheet> {
           partnerName: widget.partnerName,
           rating: _rating,
           isFoodSafe: _isFoodSafe,
+          source: widget.source,
           comment: _commentController.text,
         );
     if (!mounted) return;
@@ -58,7 +63,7 @@ class _SubmitFeedbackSheetState extends ConsumerState<SubmitFeedbackSheet> {
             ? 'Terima kasih atas penilaian Anda!'
             : 'Laporan keamanan pangan tercatat untuk ditinjau.',
       );
-      Navigator.of(context).pop(true);
+      context.safePop(true);
     } else {
       snack.showError(
         ref.read(feedbackNotifierProvider).errorMessage ??

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:surplus_share/app/shell/app_shell.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
 import 'package:surplus_share/core/di/global_provider.dart';
@@ -13,6 +14,7 @@ import 'package:surplus_share/core/shared/widgets/app_empty_state.dart';
 import 'package:surplus_share/core/shared/widgets/app_error_banner.dart';
 import 'package:surplus_share/core/shared/widgets/app_skeleton_card.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
+import 'package:surplus_share/core/utils/extensions/scroll_controller_extensions.dart';
 import 'package:surplus_share/features/distribution/presentation/widgets/allocate_volunteer_sheet.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
 import 'package:surplus_share/features/listing/domain/models/surplus_listing.dart';
@@ -22,8 +24,6 @@ import 'package:surplus_share/features/listing/presentation/widgets/create_listi
 import 'package:surplus_share/features/listing/presentation/widgets/food_safety_filter_sheet.dart';
 import 'package:surplus_share/features/listing/presentation/widgets/listing_card.dart';
 import 'package:surplus_share/features/reservation/presentation/helpers/reservation_action_helper.dart';
-
-enum _FeedSort { newest, endingSoon, cheapest, biggestDiscount }
 
 class FeedScreen extends ConsumerStatefulWidget {
   const new({super.key});
@@ -37,25 +37,27 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   final _searchController = TextEditingController();
   bool _showSearch = false;
   String _searchQuery = '';
-  _FeedSort _sort = _FeedSort.newest;
   List<SurplusListing>? _lastRawListings;
   String? _lastFilterQuery;
-  _FeedSort? _lastFilterSort;
+  FeedSortOption? _lastFilterSort;
   List<SurplusListing> _cachedListings = const <SurplusListing>[];
 
-  List<SurplusListing> _getFilteredListings(List<SurplusListing> raw) {
+  List<SurplusListing> _getFilteredListings(
+    List<SurplusListing> raw,
+    FeedSortOption sort,
+  ) {
     if (identical(raw, _lastRawListings) &&
         _searchQuery == _lastFilterQuery &&
-        _sort == _lastFilterSort) {
+        sort == _lastFilterSort) {
       return _cachedListings;
     }
     _lastRawListings = raw;
     _lastFilterQuery = _searchQuery;
-    _lastFilterSort = _sort;
+    _lastFilterSort = sort;
     return _cachedListings = _filterAndSort(
       raw,
       query: _searchQuery,
-      sort: _sort,
+      sort: sort,
     );
   }
 
@@ -66,13 +68,16 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     super.dispose();
   }
 
-  void _scrollToTop() {
-    if (!_scrollController.hasClients) return;
-    _scrollController.animateTo(
-      0,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-    );
+  void _scrollToTop() => _scrollController.scrollToTop();
+
+  Future<void> _resetFiltersAndSearch() async {
+    await ref.read(foodSafetyFilterProvider.notifier).reset();
+    if (!mounted) return;
+    ref.read(listingChannelFilterProvider.notifier).filter = null;
+    if (_searchQuery.isNotEmpty) {
+      _searchController.clear();
+      setState(() => _searchQuery = '');
+    }
   }
 
   @override
@@ -83,12 +88,14 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       if (ref.read(listingChannelFilterProvider) != null) {
         ref.read(listingChannelFilterProvider.notifier).filter = null;
       }
-      if (_showSearch || _searchQuery.isNotEmpty || _sort != _FeedSort.newest) {
+      if (ref.read(feedSortProvider) != FeedSortOption.newest) {
+        ref.read(feedSortProvider.notifier).reset();
+      }
+      if (_showSearch || _searchQuery.isNotEmpty) {
         _searchController.clear();
         setState(() {
           _showSearch = false;
           _searchQuery = '';
-          _sort = _FeedSort.newest;
         });
       }
     });
@@ -96,7 +103,8 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final rawListings = ref.watch(activeVisibleListingsProvider);
-    final listings = _getFilteredListings(rawListings);
+    final sortOption = ref.watch(feedSortProvider);
+    final listings = _getFilteredListings(rawListings, sortOption);
     final isLoading = ref.watch(
       listingNotifierProvider.select((state) => state.isLoading),
     );
@@ -108,10 +116,15 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       foodSafetyFilterProvider.select((filter) => filter.isActive),
     );
     final permissions = ref.watch(currentPermissionProvider);
-    final claims = ref.watch(currentClaimsProvider);
+    final claimsInfo = ref.watch(
+      currentClaimsProvider.select((c) => (subject: c?.subject, role: c?.role)),
+    );
     final canFilterChannel =
         permissions.contains(Permission.browseDonationListings) ||
         permissions.contains(Permission.createListing);
+    final activeFilterCount =
+        (sortOption != FeedSortOption.newest ? 1 : 0) +
+        (isSafetyFilterActive ? 1 : 0);
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
@@ -126,6 +139,15 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         ),
         centerTitle: false,
         actions: [
+          IconButton(
+            key: const Key('feed_refresh_button'),
+            tooltip: 'Muat ulang stok',
+            onPressed: isLoading
+                ? null
+                : () =>
+                      ref.read(listingNotifierProvider.notifier).loadListings(),
+            icon: const Icon(Icons.refresh_rounded),
+          ),
           IconButton(
             key: const Key('feed_search_toggle_button'),
             tooltip: _showSearch ? 'Tutup pencarian' : 'Cari stok makanan',
@@ -144,13 +166,14 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
           ),
           IconButton(
             key: const Key('feed_safety_filter_button'),
-            tooltip: 'Filter Halal & Alergen',
+            tooltip: 'Filter & Urutkan',
             onPressed: () => showAppBottomSheet<void>(
               context: context,
               builder: (_) => const FoodSafetyFilterSheet(),
             ),
             icon: Badge(
-              isLabelVisible: isSafetyFilterActive,
+              isLabelVisible: activeFilterCount > 0,
+              label: Text('$activeFilterCount'),
               child: const Icon(Icons.tune_rounded),
             ),
           ),
@@ -173,7 +196,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
           constraints: const BoxConstraints(maxWidth: 960),
           child: Column(
             children: [
-              if (failure != null)
+              if (failure != null && listings.isEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     AppSpacing.lg,
@@ -186,34 +209,6 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                     onRetry: () => ref
                         .read(listingNotifierProvider.notifier)
                         .loadListings(),
-                  ),
-                ),
-              if (canFilterChannel)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.sm,
-                    AppSpacing.lg,
-                    AppSpacing.xs,
-                  ),
-                  child: SegmentedButton<ListingChannel?>(
-                    key: const Key('feed_channel_segmented'),
-                    segments: const [
-                      ButtonSegment(value: null, label: Text('Semua')),
-                      ButtonSegment(
-                        value: ListingChannel.discount,
-                        label: Text('Diskon'),
-                      ),
-                      ButtonSegment(
-                        value: ListingChannel.donation,
-                        label: Text('Donasi'),
-                      ),
-                    ],
-                    selected: {channelFilter},
-                    onSelectionChanged: (selected) {
-                      ref.read(listingChannelFilterProvider.notifier).filter =
-                          selected.first;
-                    },
                   ),
                 ),
               if (_showSearch)
@@ -246,7 +241,38 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                     ),
                   ),
                 ),
-              if (rawListings.length > 1 || isSafetyFilterActive)
+              if (canFilterChannel)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.xs,
+                    AppSpacing.lg,
+                    0,
+                  ),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<ListingChannel?>(
+                      key: const Key('feed_channel_segmented'),
+                      segments: const [
+                        ButtonSegment(value: null, label: Text('Semua')),
+                        ButtonSegment(
+                          value: ListingChannel.discount,
+                          label: Text('Diskon'),
+                        ),
+                        ButtonSegment(
+                          value: ListingChannel.donation,
+                          label: Text('Donasi'),
+                        ),
+                      ],
+                      selected: {channelFilter},
+                      onSelectionChanged: (selected) {
+                        ref.read(listingChannelFilterProvider.notifier).filter =
+                            selected.first;
+                      },
+                    ),
+                  ),
+                ),
+              if (activeFilterCount > 0)
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.fromLTRB(
@@ -257,28 +283,26 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                   ),
                   child: Row(
                     children: [
-                      if (isSafetyFilterActive) ...[
+                      if (sortOption != FeedSortOption.newest) ...[
+                        InputChip(
+                          key: const Key('feed_active_sort_chip'),
+                          label: Text(
+                            FoodSafetyFilterSheet.sortLabel(sortOption),
+                          ),
+                          onDeleted: () =>
+                              ref.read(feedSortProvider.notifier).reset(),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                      ],
+                      if (isSafetyFilterActive)
                         InputChip(
                           key: const Key('feed_active_safety_chip'),
                           avatar: const Icon(Icons.tune_rounded, size: 16),
-                          label: const Text('Filter Halal/Alergen Aktif'),
+                          label: const Text('Halal/Alergen'),
                           onDeleted: () => ref
                               .read(foodSafetyFilterProvider.notifier)
                               .reset(),
                         ),
-                        const SizedBox(width: AppSpacing.xs),
-                      ],
-                      if (rawListings.length > 1) ...[
-                        for (final option in _FeedSort.values) ...[
-                          ChoiceChip(
-                            key: Key('feed_sort_${option.name}'),
-                            label: Text(_sortLabel(option)),
-                            selected: _sort == option,
-                            onSelected: (_) => setState(() => _sort = option),
-                          ),
-                          const SizedBox(width: AppSpacing.xs),
-                        ],
-                      ],
                     ],
                   ),
                 ),
@@ -295,23 +319,45 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                           itemBuilder: (_, _) => const AppSkeletonCard(),
                         )
                       : listings.isEmpty
-                      ? AppEmptyState(
-                          key: const ValueKey('feed_empty'),
-                          icon: Icons.eco_outlined,
-                          title: 'Belum Ada Stok Tersedia',
-                          subtitle: isSafetyFilterActive
-                              ? 'Filter Halal/Alergen Anda menyembunyikan '
-                                    'semua stok saat ini.'
-                              : 'Cek kembali saat mitra mengunggah makanan '
-                                    'surplus terbaru.',
-                          action: isSafetyFilterActive
-                              ? FilledButton.tonal(
-                                  onPressed: () => ref
-                                      .read(foodSafetyFilterProvider.notifier)
-                                      .reset(),
-                                  child: const Text('Reset Filter'),
-                                )
-                              : null,
+                      ? RefreshIndicator(
+                          key: const ValueKey('feed_empty_refresh'),
+                          onRefresh: () => ref
+                              .read(listingNotifierProvider.notifier)
+                              .loadListings(),
+                          child: ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: [
+                              SizedBox(
+                                height: 420,
+                                child: AppEmptyState(
+                                  key: const ValueKey('feed_empty'),
+                                  icon: Icons.eco_outlined,
+                                  title: 'Belum Ada Stok Tersedia',
+                                  subtitle:
+                                      (isSafetyFilterActive ||
+                                          channelFilter != null ||
+                                          _searchQuery.trim().isNotEmpty)
+                                      ? 'Filter atau pencarian Anda tidak '
+                                            'menemukan stok yang cocok '
+                                            'saat ini.'
+                                      : 'Cek kembali saat mitra mengunggah '
+                                            'makanan surplus terbaru.',
+                                  action:
+                                      (isSafetyFilterActive ||
+                                          channelFilter != null ||
+                                          _searchQuery.trim().isNotEmpty)
+                                      ? FilledButton.tonal(
+                                          key: const Key(
+                                            'feed_empty_reset_button',
+                                          ),
+                                          onPressed: _resetFiltersAndSearch,
+                                          child: const Text('Reset Filter'),
+                                        )
+                                      : null,
+                                ),
+                              ),
+                            ],
+                          ),
                         )
                       : RefreshIndicator(
                           key: const ValueKey('feed_list'),
@@ -320,6 +366,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                               .loadListings(),
                           child: ListView.separated(
                             controller: _scrollController,
+                            physics: const AlwaysScrollableScrollPhysics(),
                             padding: const EdgeInsets.all(AppSpacing.lg),
                             itemCount: listings.length,
                             separatorBuilder: (_, _) =>
@@ -328,15 +375,15 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                               final item = listings[index];
                               final canManage = ListingAccessPolicy.canManage(
                                 item,
-                                currentUserId: claims?.subject,
-                                role: claims?.role ?? AppRole.consumer,
+                                currentUserId: claimsInfo.subject,
+                                role: claimsInfo.role ?? AppRole.consumer,
                                 permissions: permissions,
                               );
                               final canClaim =
                                   ListingAccessPolicy.canClaimChannel(
                                     item,
                                     permissions,
-                                    currentUserId: claims?.subject,
+                                    currentUserId: claimsInfo.subject,
                                   );
                               final canConvert =
                                   item.canConvertToDonation() && canManage;
@@ -345,7 +392,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                                 listing: item,
                                 canConvertToDonation: canConvert,
                                 onConvertToDonation: () =>
-                                    _convertToDonation(ref, item),
+                                    _convertToDonation(item),
                                 onAllocateVolunteer:
                                     canManage && item.remainingQuantity > 0
                                     ? () => showAppBottomSheet<void>(
@@ -382,7 +429,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     );
   }
 
-  Future<void> _convertToDonation(WidgetRef ref, SurplusListing item) async {
+  Future<void> _convertToDonation(SurplusListing item) async {
     final ok = await ref
         .read(listingNotifierProvider.notifier)
         .convertToDonation(item.id);
@@ -410,11 +457,11 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
+            onPressed: () => dialogContext.safePop(false),
             child: const Text('Batal'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
+            onPressed: () => dialogContext.safePop(true),
             child: const Text('Hapus'),
           ),
         ],
@@ -439,7 +486,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
 List<SurplusListing> _filterAndSort(
   List<SurplusListing> source, {
   required String query,
-  required _FeedSort sort,
+  required FeedSortOption sort,
 }) {
   final q = query.trim().toLowerCase();
   final filtered = q.isEmpty
@@ -454,21 +501,14 @@ List<SurplusListing> _filterAndSort(
             .toList();
 
   switch (sort) {
-    case _FeedSort.newest:
+    case FeedSortOption.newest:
       break;
-    case _FeedSort.endingSoon:
+    case FeedSortOption.expiringSoon:
       filtered.sort((a, b) => a.pickupWindow.end.compareTo(b.pickupWindow.end));
-    case _FeedSort.cheapest:
+    case FeedSortOption.lowestPrice:
       filtered.sort((a, b) => a.discountedPrice.compareTo(b.discountedPrice));
-    case _FeedSort.biggestDiscount:
+    case FeedSortOption.biggestDiscount:
       filtered.sort((a, b) => b.discountPercent.compareTo(a.discountPercent));
   }
   return filtered;
 }
-
-String _sortLabel(_FeedSort sort) => switch (sort) {
-  _FeedSort.newest => 'Terbaru',
-  _FeedSort.endingSoon => 'Segera Berakhir',
-  _FeedSort.cheapest => 'Termurah',
-  _FeedSort.biggestDiscount => 'Diskon Terbesar',
-};

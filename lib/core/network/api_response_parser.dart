@@ -1,42 +1,17 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
-
-/// Paginated list response matching Backend SPEC
-/// `{ items, total, page, limit }`.
-@immutable
-class PaginatedResponse<T> {
-  const new({
-    required this.items,
-    required this.total,
-    required this.page,
-    required this.limit,
-  });
-
-  final List<T> items;
-  final int total;
-  final int page;
-  final int limit;
-
-  bool get hasMore => page * limit < total;
-
-  @override
-  bool operator ==(Object other) {
-    if (identical(this, other)) return true;
-    return other is PaginatedResponse<T> &&
-        listEquals(other.items, items) &&
-        other.total == total &&
-        other.page == page &&
-        other.limit == limit;
-  }
-
-  @override
-  int get hashCode => Object.hash(Object.hashAll(items), total, page, limit);
-}
 
 /// Shared DRY utilities for parsing Backend SPEC envelopes
 /// (`{ "items": [...], "total", "page", "limit" }`, flat JSON, and legacy
 /// `{ "data": ... }`) and extracting backend error messages.
 abstract final class ApiResponseParser {
+  static String? nonEmptyString(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
   static Map<String, dynamic> unwrapMap(Object? raw) {
     if (raw is! Map) {
       throw const FormatException('Respons server tidak berformat JSON objek.');
@@ -71,34 +46,22 @@ abstract final class ApiResponseParser {
     ];
   }
 
-  static PaginatedResponse<T> unwrapPaginated<T>(
-    Object? raw,
-    T Function(Map<String, dynamic> json) fromJson,
-  ) {
-    final rawItems = unwrapList(raw);
-    final items = rawItems.map(fromJson).toList(growable: false);
-    if (raw is Map) {
-      final total = (raw['total'] as num?)?.toInt() ?? items.length;
-      final page = (raw['page'] as num?)?.toInt() ?? 1;
-      final limit = (raw['limit'] as num?)?.toInt() ?? items.length;
-      return PaginatedResponse<T>(
-        items: items,
-        total: total,
-        page: page,
-        limit: limit,
-      );
+  static Map<dynamic, dynamic>? _asErrorMap(Object? raw) {
+    if (raw is Map) return raw;
+    if (raw is List<int> && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(utf8.decode(raw, allowMalformed: true));
+        if (decoded is Map) return decoded;
+      } on Object {
+        return null;
+      }
     }
-    return PaginatedResponse<T>(
-      items: items,
-      total: items.length,
-      page: 1,
-      limit: items.length,
-    );
+    return null;
   }
 
   static String extractErrorMessage(DioException e, String fallback) {
-    final data = e.response?.data;
-    if (data is Map) {
+    final data = _asErrorMap(e.response?.data);
+    if (data != null) {
       final msg = data['message'] ?? data['error'];
       if (msg is String && msg.trim().isNotEmpty) {
         final base = msg.trim();
@@ -122,8 +85,8 @@ abstract final class ApiResponseParser {
   }
 
   static String? extractErrorCode(DioException e) {
-    final data = e.response?.data;
-    if (data is Map && data['code'] is String) {
+    final data = _asErrorMap(e.response?.data);
+    if (data != null && data['code'] is String) {
       return (data['code'] as String).trim();
     }
     return null;

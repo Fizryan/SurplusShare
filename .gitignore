@@ -48,6 +48,12 @@ app.*.map.json
 *.jks
 *.keystore
 **/key.properties
+android/app/google-services.json
+
+# Local environment & dart-define secrets
+.env
+.env.*
+dart_defines*.json
 
 # Widget Preview related
 .widget_preview/

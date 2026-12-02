@@ -34,8 +34,12 @@ class RemoteDistributionRepository implements DistributionRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(DistributionValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const DistributionValidationFailure(
+          'Gagal memproses data distribusi. Silakan coba lagi.',
+        ),
+      );
     }
   }
 
@@ -125,8 +129,12 @@ class RemoteDistributionRepository implements DistributionRepository {
       );
     } on DioException catch (e) {
       return left(_mapError(e));
-    } on Object catch (e) {
-      return left(DistributionValidationFailure(e.toString()));
+    } on Object {
+      return left(
+        const DistributionValidationFailure(
+          'Gagal memproses data distribusi. Silakan coba lagi.',
+        ),
+      );
     }
   }
 

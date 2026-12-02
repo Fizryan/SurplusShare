@@ -1,13 +1,25 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
 import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
 import 'package:surplus_share/features/listing/domain/models/food_safety_declaration.dart';
 import 'package:surplus_share/features/listing/presentation/provider/listing_provider.dart';
 
+/// Unified Filter & Sort bottom sheet for Beranda (`FeedScreen`), combining
+/// sort order and Halal/Allergen/Category filters in one clean surface.
 class FoodSafetyFilterSheet extends ConsumerWidget {
   const new({super.key});
+
+  static String sortLabel(FeedSortOption sort) => switch (sort) {
+    FeedSortOption.newest => 'Terbaru',
+    FeedSortOption.expiringSoon => 'Segera Berakhir',
+    FeedSortOption.lowestPrice => 'Termurah',
+    FeedSortOption.biggestDiscount => 'Diskon Terbesar',
+  };
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -16,17 +28,50 @@ class FoodSafetyFilterSheet extends ConsumerWidget {
     final textTheme = theme.textTheme;
     final filter = ref.watch(foodSafetyFilterProvider);
     final notifier = ref.read(foodSafetyFilterProvider.notifier);
+    final sortOption = ref.watch(feedSortProvider);
+    final hasAnyActive = filter.isActive || sortOption != FeedSortOption.newest;
 
     return AppBottomSheetScaffold(
-      title: 'Filter Keamanan & Halal',
+      title: 'Filter & Urutkan',
       trailing: TextButton(
-        onPressed: filter.isActive ? notifier.reset : null,
+        key: const Key('feed_filter_reset_all'),
+        onPressed: hasAnyActive
+            ? () {
+                ref.read(feedSortProvider.notifier).reset();
+                unawaited(notifier.reset());
+              }
+            : null,
         child: const Text('Reset'),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Text(
+            'Urutkan',
+            style: textTheme.labelLarge?.copyWith(
+              color: colorScheme.onSurface,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              for (final option in FeedSortOption.values)
+                ChoiceChip(
+                  key: Key('feed_sort_${option.name}'),
+                  label: Text(sortLabel(option)),
+                  selected: sortOption == option,
+                  onSelected: (_) =>
+                      ref.read(feedSortProvider.notifier).sort = option,
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          const Divider(height: 1),
+          const SizedBox(height: AppSpacing.sm),
           SwitchListTile.adaptive(
             contentPadding: EdgeInsets.zero,
             title: const Text('Hanya Makanan Halal'),
@@ -85,7 +130,8 @@ class FoodSafetyFilterSheet extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.xl),
           FilledButton(
-            onPressed: () => Navigator.of(context).pop(),
+            key: const Key('feed_filter_apply_button'),
+            onPressed: () => context.safePop(),
             child: const Text('Terapkan Filter'),
           ),
         ],

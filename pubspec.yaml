@@ -1,16 +1,19 @@
 name: surplus_share
 description: "Don't Waste Your Food"
 publish_to: "none"
-version: 0.2.1
+version: 0.9.1+4
 
 environment:
   sdk: ^3.14.0
 
 dependencies:
   dio: ^5.11.1
+  firebase_core: ^5.2.0
+  firebase_messaging: ^17.1.0
   flutter:
     sdk: flutter
 
+  flutter_local_notifications: ^23.0.4
   flutter_map: ^8.3.2
   flutter_native_splash: ^2.4.7
   flutter_riverpod: ^3.5.0

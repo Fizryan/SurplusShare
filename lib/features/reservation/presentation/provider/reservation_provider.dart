@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +9,8 @@ import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/core/permission/permission_provider.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
 import 'package:surplus_share/features/kyc/presentation/provider/kyc_provider.dart';
+import 'package:surplus_share/features/listing/domain/models/create_listing_input.dart';
+import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
 import 'package:surplus_share/features/listing/domain/models/surplus_listing.dart';
 import 'package:surplus_share/features/listing/domain/policy/listing_access_policy.dart';
 import 'package:surplus_share/features/listing/presentation/provider/listing_provider.dart';
@@ -22,23 +26,39 @@ import 'package:surplus_share/features/reservation/domain/policy/reservation_pol
 @immutable
 class ReservationState {
   const new({
-    this.items = const <Reservation>[],
+    this.myItems = const <Reservation>[],
+    this.partnerItems = const <Reservation>[],
     this.isLoading = false,
     this.failure,
   });
 
-  final List<Reservation> items;
+  final List<Reservation> myItems;
+  final List<Reservation> partnerItems;
   final bool isLoading;
   final ReservationFailure? failure;
 
+  /// Deduplicated union of [partnerItems] and [myItems] for callers that need
+  /// all loaded reservations (e.g. pickup reminders).
+  List<Reservation> get items {
+    if (partnerItems.isEmpty) return myItems;
+    if (myItems.isEmpty) return partnerItems;
+    final byId = <String, Reservation>{
+      for (final item in partnerItems) item.id: item,
+      for (final item in myItems) item.id: item,
+    };
+    return List<Reservation>.unmodifiable(byId.values);
+  }
+
   ReservationState copyWith({
-    List<Reservation>? items,
+    List<Reservation>? myItems,
+    List<Reservation>? partnerItems,
     bool? isLoading,
     ReservationFailure? failure,
     bool clearFailure = false,
   }) {
     return ReservationState(
-      items: items ?? this.items,
+      myItems: myItems ?? this.myItems,
+      partnerItems: partnerItems ?? this.partnerItems,
       isLoading: isLoading ?? this.isLoading,
       failure: clearFailure ? null : (failure ?? this.failure),
     );
@@ -48,13 +68,19 @@ class ReservationState {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     return other is ReservationState &&
-        listEquals(other.items, items) &&
+        listEquals(other.myItems, myItems) &&
+        listEquals(other.partnerItems, partnerItems) &&
         other.isLoading == isLoading &&
         other.failure == failure;
   }
 
   @override
-  int get hashCode => Object.hash(Object.hashAll(items), isLoading, failure);
+  int get hashCode => Object.hash(
+    Object.hashAll(myItems),
+    Object.hashAll(partnerItems),
+    isLoading,
+    failure,
+  );
 }
 
 final paymentGatewayServiceProvider = Provider<PaymentGatewayService>((ref) {
@@ -84,11 +110,14 @@ final reservationNotifierProvider =
     );
 
 class ReservationNotifier extends Notifier<ReservationState> {
+  final Set<String> _autoCancellingIds = {};
+
   @override
   ReservationState build() {
     // Watching currentUserIdProvider ensures previous user's reservations and
     // pickup PINs are cleared immediately upon logout or account switch.
     ref.watch(currentUserIdProvider);
+    _autoCancellingIds.clear();
     return const ReservationState();
   }
 
@@ -106,8 +135,11 @@ class ReservationNotifier extends Notifier<ReservationState> {
     if (!ref.mounted) return;
     state = result.fold(
       (failure) => state.copyWith(isLoading: false, failure: failure),
-      (items) => state.copyWith(isLoading: false, items: items),
+      (items) => state.copyWith(isLoading: false, myItems: items),
     );
+    if (result.isRight()) {
+      unawaited(cancelExpiredPendingPayments());
+    }
   }
 
   Future<void> loadPartnerReservations() async {
@@ -124,7 +156,7 @@ class ReservationNotifier extends Notifier<ReservationState> {
     if (!ref.mounted) return;
     state = result.fold(
       (failure) => state.copyWith(isLoading: false, failure: failure),
-      (items) => state.copyWith(isLoading: false, items: items),
+      (items) => state.copyWith(isLoading: false, partnerItems: items),
     );
   }
 
@@ -140,7 +172,12 @@ class ReservationNotifier extends Notifier<ReservationState> {
     final now = ref.read(clockProvider)();
 
     if (userId == null ||
-        !ListingAccessPolicy.canClaim(listing, permissions, now: now)) {
+        !ListingAccessPolicy.canClaim(
+          listing,
+          permissions,
+          now: now,
+          currentUserId: userId,
+        )) {
       state = state.copyWith(
         failure: const ReservationPermissionDeniedFailure(),
       );
@@ -165,10 +202,7 @@ class ReservationNotifier extends Notifier<ReservationState> {
       (created) async {
         await ref.read(listingNotifierProvider.notifier).loadListings();
         if (!ref.mounted) return created;
-        state = state.copyWith(
-          isLoading: false,
-          items: [created, ...state.items],
-        );
+        state = _stateWithUpserted(created, isLoading: false);
         return created;
       },
     );
@@ -185,7 +219,12 @@ class ReservationNotifier extends Notifier<ReservationState> {
     final now = ref.read(clockProvider)();
 
     if (userId == null ||
-        !ListingAccessPolicy.canClaim(listing, permissions, now: now)) {
+        !ListingAccessPolicy.canClaim(
+          listing,
+          permissions,
+          now: now,
+          currentUserId: userId,
+        )) {
       state = state.copyWith(
         failure: const ReservationPermissionDeniedFailure(
           'Donasi Gratis hanya dapat diklaim oleh panti asuhan atau '
@@ -212,12 +251,10 @@ class ReservationNotifier extends Notifier<ReservationState> {
       },
       (created) async {
         await ref.read(listingNotifierProvider.notifier).loadListings();
-        await ref.read(kycNotifierProvider.notifier).loadMyKyc();
         if (!ref.mounted) return created;
-        state = state.copyWith(
-          isLoading: false,
-          items: [created, ...state.items],
-        );
+        await ref.read(kycNotifierProvider.notifier).loadMyKyc(silent: true);
+        if (!ref.mounted) return created;
+        state = _stateWithUpserted(created, isLoading: false);
         return created;
       },
     );
@@ -229,37 +266,71 @@ class ReservationNotifier extends Notifier<ReservationState> {
     if (target != null && target.status != ReservationStatus.pendingPayment) {
       return null;
     }
+    final now = ref.read(clockProvider)().toUtc();
+    if (target != null && !now.isBefore(target.paymentExpiresAt)) {
+      unawaited(cancelExpiredPendingPayments());
+      state = state.copyWith(
+        failure: const PaymentExpiredFailure(
+          'Batas waktu pembayaran 15 menit telah habis. Reservasi dibatalkan '
+          'otomatis.',
+        ),
+      );
+      return null;
+    }
+    if (target != null &&
+        target.totalAmount < CreateListingInput.minDiscountedPrice) {
+      state = state.copyWith(
+        failure: const ReservationValidationFailure(
+          'Total pembayaran minimal Rp 2.000 untuk diproses oleh Xendit. '
+          'Batalkan reservasi ini dan pesan ulang dengan total minimal '
+          'Rp 2.000.',
+        ),
+      );
+      return null;
+    }
     state = state.copyWith(isLoading: true, clearFailure: true);
     try {
-      final now = ref.read(clockProvider)().toUtc();
       final session = await ref
           .read(paymentGatewayServiceProvider)
           .createCheckoutSession(
             reservationId: reservationId,
             method: PaymentMethod.qris,
             amount: target?.totalAmount ?? 0,
-            expiresAt: now.add(const Duration(minutes: 30)),
+            expiresAt: now.add(ReservationPolicy.paymentTimeout),
           );
       if (!ref.mounted) return null;
       state = state.copyWith(isLoading: false);
       return session;
     } on DioException catch (e) {
       if (!ref.mounted) return null;
+      final statusCode = e.response?.statusCode;
+      final message = statusCode == 502
+          ? 'Payment gateway (Xendit) menolak sesi pembayaran (502). '
+                'Pastikan total pembayaran minimal Rp 2.000 atau coba '
+                'beberapa saat lagi.'
+          : ApiResponseParser.extractErrorMessage(
+              e,
+              'Gagal membuat sesi pembayaran Xendit.',
+            );
       state = state.copyWith(
         isLoading: false,
-        failure: ReservationValidationFailure(
-          ApiResponseParser.extractErrorMessage(
-            e,
-            'Gagal membuat sesi pembayaran Xendit.',
-          ),
-        ),
+        failure: ReservationValidationFailure(message),
       );
       return null;
-    } on Object catch (e) {
+    } on FormatException catch (e) {
       if (!ref.mounted) return null;
       state = state.copyWith(
         isLoading: false,
-        failure: ReservationValidationFailure(e.toString()),
+        failure: ReservationValidationFailure(e.message),
+      );
+      return null;
+    } on Object {
+      if (!ref.mounted) return null;
+      state = state.copyWith(
+        isLoading: false,
+        failure: const ReservationValidationFailure(
+          'Gagal membuat sesi pembayaran Xendit.',
+        ),
       );
       return null;
     }
@@ -297,17 +368,14 @@ class ReservationNotifier extends Notifier<ReservationState> {
               });
             }
             if (!ref.mounted) return false;
-            state = state.copyWith(
-              isLoading: false,
-              items: _upsertItem(hydrated),
-            );
+            state = _stateWithUpserted(hydrated, isLoading: false);
             return true;
           }
           if (reservation.status == ReservationStatus.cancelled ||
               reservation.status == ReservationStatus.expired) {
-            state = state.copyWith(
+            state = _stateWithUpserted(
+              reservation,
               isLoading: false,
-              items: _upsertItem(reservation),
               failure: const PaymentExpiredFailure(),
             );
             return false;
@@ -342,10 +410,66 @@ class ReservationNotifier extends Notifier<ReservationState> {
         return false;
       },
       (updated) async {
-        state = state.copyWith(isLoading: false, items: _upsertItem(updated));
+        state = _stateWithUpserted(updated, isLoading: false);
         return true;
       },
     );
+  }
+
+  /// Automatically cancels any `pendingPayment` reservation belonging to the
+  /// current user that has exceeded its 15-minute payment window, releasing
+  /// held stock back to the listing.
+  Future<int> cancelExpiredPendingPayments() async {
+    final userId = ref.read(currentUserIdProvider);
+    if (userId == null) return 0;
+    final now = ref.read(clockProvider)().toUtc();
+    final expired = [
+      for (final item in state.myItems)
+        if (item.status == ReservationStatus.pendingPayment &&
+            item.customerId == userId &&
+            !now.isBefore(item.paymentExpiresAt) &&
+            !_autoCancellingIds.contains(item.id))
+          item,
+    ];
+    if (expired.isEmpty) return 0;
+
+    final repo = ref.read(reservationRepositoryProvider);
+    var resolvedCount = 0;
+    for (final item in expired) {
+      _autoCancellingIds.add(item.id);
+      try {
+        final result = await repo.cancelReservation(reservationId: item.id);
+        if (!ref.mounted) return resolvedCount;
+        await result.fold(
+          (_) async {
+            // If backend or demo reconcileExpired() already marked the
+            // reservation expired/cancelled and released stock, sync latest.
+            final latest = await repo.getReservationById(item.id);
+            if (!ref.mounted) return;
+            latest.fold((_) {}, (refreshed) {
+              if (refreshed.status == ReservationStatus.cancelled ||
+                  refreshed.status == ReservationStatus.expired) {
+                resolvedCount++;
+                state = _stateWithUpserted(
+                  refreshed,
+                  isLoading: state.isLoading,
+                );
+              }
+            });
+          },
+          (updated) async {
+            resolvedCount++;
+            state = _stateWithUpserted(updated, isLoading: state.isLoading);
+          },
+        );
+      } finally {
+        _autoCancellingIds.remove(item.id);
+      }
+    }
+    if (resolvedCount > 0 && ref.mounted) {
+      await ref.read(listingNotifierProvider.notifier).loadListings();
+    }
+    return resolvedCount;
   }
 
   Future<bool> cancelReservation(String reservationId) async {
@@ -376,9 +500,12 @@ class ReservationNotifier extends Notifier<ReservationState> {
       },
       (updated) async {
         await ref.read(listingNotifierProvider.notifier).loadListings();
-        await ref.read(kycNotifierProvider.notifier).loadMyKyc();
         if (!ref.mounted) return true;
-        state = state.copyWith(isLoading: false, items: _upsertItem(updated));
+        if (updated.channel == ListingChannel.donation) {
+          await ref.read(kycNotifierProvider.notifier).loadMyKyc(silent: true);
+          if (!ref.mounted) return true;
+        }
+        state = _stateWithUpserted(updated, isLoading: false);
         return true;
       },
     );
@@ -428,44 +555,116 @@ class ReservationNotifier extends Notifier<ReservationState> {
     if (!ref.mounted) return false;
     return result.fold<bool>(
       (failure) {
-        var nextItems = state.items;
         if (failure is InvalidPinFailure) {
-          nextItems = _upsertItem(
+          state = _stateWithUpserted(
             target.copyWith(failedPinAttempts: target.failedPinAttempts + 1),
+            isLoading: false,
+            failure: failure,
           );
         } else if (failure is PinLockedFailure) {
-          nextItems = _upsertItem(
+          state = _stateWithUpserted(
             target.copyWith(
               failedPinAttempts: ReservationPolicy.maxPinAttempts,
             ),
+            isLoading: false,
+            failure: failure,
           );
+        } else {
+          state = state.copyWith(isLoading: false, failure: failure);
         }
-        state = state.copyWith(
-          isLoading: false,
-          items: nextItems,
-          failure: failure,
-        );
         return false;
       },
       (completed) {
-        state = state.copyWith(isLoading: false, items: _upsertItem(completed));
+        state = _stateWithUpserted(completed, isLoading: false);
         return true;
       },
     );
   }
 
+  Future<bool> unlockPickupPin(String reservationId) async {
+    final trimmed = reservationId.trim();
+    if (trimmed.isEmpty) {
+      state = state.copyWith(
+        failure: const ReservationValidationFailure(
+          'ID reservasi tidak boleh kosong.',
+        ),
+      );
+      return false;
+    }
+    if (state.isLoading) return false;
+    state = state.copyWith(isLoading: true, clearFailure: true);
+    final result = await ref
+        .read(reservationRepositoryProvider)
+        .unlockPickupPin(reservationId: trimmed);
+    if (!ref.mounted) return false;
+    return result.fold<bool>(
+      (failure) {
+        state = state.copyWith(isLoading: false, failure: failure);
+        return false;
+      },
+      (_) {
+        final existing = _findById(trimmed);
+        if (existing != null) {
+          state = _stateWithUpserted(
+            existing.copyWith(failedPinAttempts: 0),
+            isLoading: false,
+          );
+        } else {
+          state = state.copyWith(isLoading: false);
+        }
+        return true;
+      },
+    );
+  }
+
+  void markReviewed({required String reservationId, required String reviewId}) {
+    final existing = _findById(reservationId);
+    if (existing == null) return;
+    state = _stateWithUpserted(
+      existing.copyWith(reviewId: reviewId),
+      isLoading: state.isLoading,
+    );
+  }
+
   Reservation? _findById(String id) {
-    for (final item in state.items) {
+    for (final item in state.partnerItems) {
+      if (item.id == id) return item;
+    }
+    for (final item in state.myItems) {
       if (item.id == id) return item;
     }
     return null;
   }
 
-  List<Reservation> _upsertItem(Reservation updated) {
-    final exists = state.items.any((item) => item.id == updated.id);
-    if (!exists) return [updated, ...state.items];
+  ReservationState _stateWithUpserted(
+    Reservation updated, {
+    required bool isLoading,
+    ReservationFailure? failure,
+  }) {
+    final userId = ref.read(currentUserIdProvider);
+    final inMine = state.myItems.any((item) => item.id == updated.id);
+    final inPartner = state.partnerItems.any((item) => item.id == updated.id);
+
+    final nextMyItems = inMine || updated.customerId == userId
+        ? _upsertInList(state.myItems, updated)
+        : state.myItems;
+    final nextPartnerItems = inPartner || updated.partnerId == userId
+        ? _upsertInList(state.partnerItems, updated)
+        : state.partnerItems;
+
+    return state.copyWith(
+      isLoading: isLoading,
+      myItems: nextMyItems,
+      partnerItems: nextPartnerItems,
+      failure: failure,
+    );
+  }
+
+  List<Reservation> _upsertInList(List<Reservation> list, Reservation updated) {
+    final exists = list.any((item) => item.id == updated.id);
+    if (!exists) return [updated, ...list];
     return [
-      for (final item in state.items)
+      for (final item in list)
         if (item.id == updated.id) updated else item,
     ];
   }

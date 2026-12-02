@@ -20,6 +20,16 @@ class SubmitKycInput {
 
   static final RegExp _phoneRegex = RegExp(r'^\+?[0-9]{10,15}$');
 
+  /// Single source of truth for KYC contact phone validation (used by both
+  /// UI form validators and domain validation).
+  static String? validatePhone(String? raw) {
+    final sanitized = (raw ?? '').trim().replaceAll(RegExp(r'[\s-]'), '');
+    if (!_phoneRegex.hasMatch(sanitized)) {
+      return 'Nomor telepon harus terdiri dari 10–15 digit angka.';
+    }
+    return null;
+  }
+
   final String userId;
   final AppRole requestedRole;
   final String organizationName;
@@ -42,10 +52,8 @@ class SubmitKycInput {
     if (address.trim().isEmpty) {
       return 'Alamat lengkap tidak boleh kosong.';
     }
-    final sanitizedPhone = contactPhone.replaceAll(RegExp(r'[\s-]'), '');
-    if (!_phoneRegex.hasMatch(sanitizedPhone)) {
-      return 'Nomor telepon harus terdiri dari 10–15 digit angka.';
-    }
+    final phoneError = validatePhone(contactPhone);
+    if (phoneError != null) return phoneError;
     if (beneficiaryCount <= 0) {
       return 'Jumlah penerima manfaat harus lebih dari 0.';
     }

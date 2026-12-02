@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
 import 'package:surplus_share/core/cache/local_cache_service.dart';
+import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/core/permission/permission_provider.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
 import 'package:surplus_share/core/utils/constants/box_strings.dart';
@@ -109,28 +110,58 @@ class KycNotifier extends Notifier<KycState> {
     return KycState(dailyQuota: _hydrateCachedQuota(userId));
   }
 
-  Future<void> loadMyKyc() async {
+  Future<void> loadMyKyc({bool silent = false}) async {
     final userId = ref.read(currentUserIdProvider);
     if (userId == null) {
       state = const KycState();
       return;
     }
 
-    state = state.copyWith(isLoading: true, clearFailure: true);
+    if (!silent) {
+      state = state.copyWith(isLoading: true, clearFailure: true);
+    }
     final repo = ref.read(kycRepositoryProvider);
     final appResult = await repo.getApplicationForUser(userId);
     if (!ref.mounted) return;
 
     await appResult.fold<Future<void>>(
       (failure) async {
-        state = state.copyWith(isLoading: false, failure: failure);
+        if (!silent) {
+          state = state.copyWith(isLoading: false, failure: failure);
+        }
       },
       (app) async {
+        final nextLoading = silent && state.isLoading;
         if (app == null || !app.isApproved) {
           state = state.copyWith(
-            isLoading: false,
+            isLoading: nextLoading,
             application: app,
             clearApplication: app == null,
+            clearDailyQuota: true,
+          );
+          _clearCachedQuota(userId);
+          return;
+        }
+
+        // If KYC has been approved while the active session still carries the
+        // pre-approval role/kycStatus, silently refresh `/api/v1/me` so the
+        // promoted role activates immediately without manual logout.
+        final currentClaims = ref.read(currentClaimsProvider);
+        final needsRoleSync =
+            (app.requestedRole != null &&
+                currentClaims?.role != app.requestedRole) ||
+            currentClaims?.kycStatus != KycStatus.approved;
+        if (needsRoleSync) {
+          await ref.read(authNotifierProvider.notifier).refreshSession();
+          if (!ref.mounted) return;
+        }
+
+        final effectiveRole =
+            ref.read(currentClaimsProvider)?.role ?? app.requestedRole;
+        if (effectiveRole != AppRole.verifiedRecipient) {
+          state = state.copyWith(
+            isLoading: silent && state.isLoading,
+            application: app,
             clearDailyQuota: true,
           );
           _clearCachedQuota(userId);
@@ -141,14 +172,14 @@ class KycNotifier extends Notifier<KycState> {
         if (!ref.mounted) return;
         state = quotaResult.fold(
           (failure) => state.copyWith(
-            isLoading: false,
+            isLoading: silent && state.isLoading,
             application: app,
-            failure: failure,
+            failure: silent ? null : failure,
           ),
           (quota) {
             _persistQuota(userId, quota);
             return state.copyWith(
-              isLoading: false,
+              isLoading: silent && state.isLoading,
               application: app,
               dailyQuota: quota,
             );
@@ -292,12 +323,16 @@ class KycNotifier extends Notifier<KycState> {
         .read(cacheStoreProvider)
         .readJson(CacheKeys.dailyQuotaFor(userId));
     if (raw == null) return null;
-    final quota = DailyDonationQuota.fromJson(raw);
-    final todayKey = DailyDonationQuota.dateKeyFor(ref.read(clockProvider)());
-    if (quota.userId != userId || quota.dateKey != todayKey) {
+    try {
+      final quota = DailyDonationQuota.fromJson(raw);
+      final todayKey = DailyDonationQuota.dateKeyFor(ref.read(clockProvider)());
+      if (quota.userId != userId || quota.dateKey != todayKey) {
+        return null;
+      }
+      return quota;
+    } on Object {
       return null;
     }
-    return quota;
   }
 
   void _persistQuota(String userId, DailyDonationQuota quota) {
@@ -308,13 +343,17 @@ class KycNotifier extends Notifier<KycState> {
             CacheKeys.dailyQuotaFor(userId),
             quota.toJson(),
             ttl: const Duration(hours: 24),
-          ),
+          )
+          .catchError((Object _) {}),
     );
   }
 
   void _clearCachedQuota(String userId) {
     unawaited(
-      ref.read(cacheStoreProvider).delete(CacheKeys.dailyQuotaFor(userId)),
+      ref
+          .read(cacheStoreProvider)
+          .delete(CacheKeys.dailyQuotaFor(userId))
+          .catchError((Object _) {}),
     );
   }
 

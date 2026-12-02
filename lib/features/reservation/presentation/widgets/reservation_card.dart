@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:surplus_share/core/shared/widgets/app_status_chip.dart';
@@ -23,6 +25,7 @@ class ReservationCard extends StatelessWidget {
     this.onPinCopied,
     this.onOrderCodeCopied,
     this.onRate,
+    this.onPaymentExpired,
     this.hasRated = false,
     super.key,
   });
@@ -37,6 +40,7 @@ class ReservationCard extends StatelessWidget {
   final VoidCallback? onPinCopied;
   final VoidCallback? onOrderCodeCopied;
   final VoidCallback? onRate;
+  final VoidCallback? onPaymentExpired;
   final bool hasRated;
 
   @override
@@ -86,6 +90,13 @@ class ReservationCard extends StatelessWidget {
                 ),
               ),
               AppStatusChip(label: statusLabel, tone: statusTone),
+              if (status == ReservationStatus.pendingPayment)
+                _PaymentCountdownChip(
+                  reservationId: reservation.id,
+                  expiresAt: reservation.paymentExpiresAt,
+                  initialNow: now,
+                  onExpired: onPaymentExpired,
+                ),
               AppStatusChip(
                 label: reservation.channel == ListingChannel.donation
                     ? 'Donasi • ${reservation.quantity} porsi'
@@ -159,17 +170,18 @@ class ReservationCard extends StatelessWidget {
             ),
           ],
           if (status == ReservationStatus.completed &&
-              reservation.receipt != null) ...[
+              (reservation.receipt != null || hasRated)) ...[
             const SizedBox(height: AppSpacing.md),
             Wrap(
               spacing: AppSpacing.xs,
               runSpacing: AppSpacing.xs,
               children: [
-                AppStatusChip(
-                  label: 'Bukti: ${reservation.receipt!.receiptId}',
-                  icon: Icons.verified_rounded,
-                  tone: AppChipTone.tertiary,
-                ),
+                if (reservation.receipt != null)
+                  AppStatusChip(
+                    label: 'Bukti: ${reservation.receipt!.receiptId}',
+                    icon: Icons.verified_rounded,
+                    tone: AppChipTone.tertiary,
+                  ),
                 if (hasRated)
                   const AppStatusChip(
                     label: 'Sudah Dinilai',
@@ -222,6 +234,99 @@ class ReservationCard extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _PaymentCountdownChip extends StatefulWidget {
+  const new({
+    required this.reservationId,
+    required this.expiresAt,
+    this.initialNow,
+    this.onExpired,
+  });
+
+  final String reservationId;
+  final DateTime expiresAt;
+  final DateTime? initialNow;
+  final VoidCallback? onExpired;
+
+  @override
+  State<_PaymentCountdownChip> createState() => _PaymentCountdownChipState();
+}
+
+class _PaymentCountdownChipState extends State<_PaymentCountdownChip> {
+  Timer? _timer;
+  late DateTime _now;
+  bool _expiredFired = false;
+
+  bool get _isTestEnv =>
+      !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+
+  @override
+  void initState() {
+    super.initState();
+    _now = (widget.initialNow ?? DateTime.now()).toUtc();
+    _checkExpired();
+    _startTimerIfNeeded();
+  }
+
+  void _startTimerIfNeeded() {
+    _timer?.cancel();
+    if (_isTestEnv || _expiredFired) return;
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      if (!TickerMode.valuesOf(context).enabled) return;
+      setState(() => _now = DateTime.now().toUtc());
+      _checkExpired();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _PaymentCountdownChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.reservationId != widget.reservationId ||
+        oldWidget.expiresAt != widget.expiresAt) {
+      _now = (widget.initialNow ?? DateTime.now()).toUtc();
+      _expiredFired = false;
+      _checkExpired();
+      _startTimerIfNeeded();
+    }
+  }
+
+  void _checkExpired() {
+    if (_expiredFired) return;
+    if (!_now.isBefore(widget.expiresAt.toUtc())) {
+      _expiredFired = true;
+      _timer?.cancel();
+      final callback = widget.onExpired;
+      if (callback != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) callback();
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final remaining = widget.expiresAt.toUtc().difference(_now);
+    final safeRemaining = remaining.isNegative ? Duration.zero : remaining;
+    final mins = safeRemaining.inMinutes.toString().padLeft(2, '0');
+    final secs = (safeRemaining.inSeconds % 60).toString().padLeft(2, '0');
+    final isUrgent = safeRemaining.inMinutes < 3;
+
+    return AppStatusChip(
+      key: Key('reservation_payment_countdown_${widget.reservationId}'),
+      label: 'Batas bayar: $mins:$secs',
+      icon: Icons.timer_outlined,
+      tone: isUrgent ? AppChipTone.error : AppChipTone.secondary,
     );
   }
 }

@@ -14,10 +14,4 @@ class ThemeNotifier extends Notifier<ThemeState> {
     state = state.copyWith(mode: mode);
     await ref.read(themeServiceProvider).saveThemeMode(mode);
   }
-
-  Future<void> setThemeColor(AppThemeColor color) async {
-    if (state.color == color) return;
-    state = state.copyWith(color: color);
-    await ref.read(themeServiceProvider).saveThemeColor(color);
-  }
 }

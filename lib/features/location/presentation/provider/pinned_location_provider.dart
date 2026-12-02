@@ -76,6 +76,20 @@ final pinnedLocationNotifierProvider =
       PinnedLocationNotifier.new,
     );
 
+final partnerLocationsProvider = FutureProvider<List<PinnedLocation>>((
+  ref,
+) async {
+  final userId = ref.watch(currentUserIdProvider);
+  if (userId == null) return const <PinnedLocation>[];
+  final res = await ref
+      .watch(pinnedLocationRepositoryProvider)
+      .getPartnerLocations();
+  return res.fold<List<PinnedLocation>>(
+    (_) => const <PinnedLocation>[],
+    (items) => items,
+  );
+});
+
 class PinnedLocationNotifier extends Notifier<PinnedLocationState> {
   @override
   PinnedLocationState build() {
@@ -94,6 +108,7 @@ class PinnedLocationNotifier extends Notifier<PinnedLocationState> {
   }
 
   Future<void> loadMyLocation() async {
+    if (state.isLoading) return;
     final userId = ref.read(currentUserIdProvider);
     if (userId == null) return;
 
@@ -119,18 +134,24 @@ class PinnedLocationNotifier extends Notifier<PinnedLocationState> {
                 CacheKeys.pinnedLocationFor(userId),
                 location.toJson(),
               );
+        } else {
+          await ref
+              .read(cacheStoreProvider)
+              .delete(CacheKeys.pinnedLocationFor(userId));
         }
       },
     );
   }
 
-  Future<void> loadVerifiedRecipients() async {
+  Future<void> loadVerifiedRecipients({bool silent = false}) async {
     final result = await ref
         .read(pinnedLocationRepositoryProvider)
         .getVerifiedRecipientLocations();
     if (!ref.mounted) return;
     result.fold(
-      (failure) => state = state.copyWith(failure: failure),
+      (failure) {
+        if (!silent) state = state.copyWith(failure: failure);
+      },
       (recipients) => state = state.copyWith(
         verifiedRecipients: recipients,
         clearFailure: true,
@@ -143,6 +164,7 @@ class PinnedLocationNotifier extends Notifier<PinnedLocationState> {
     required String address,
     required GeoPoint point,
   }) async {
+    if (state.isLoading) return false;
     final claims = ref.read(currentClaimsProvider);
     final userId = claims?.subject;
     if (claims == null || userId == null) {
@@ -194,8 +216,9 @@ class PinnedLocationNotifier extends Notifier<PinnedLocationState> {
         await ref
             .read(cacheStoreProvider)
             .writeJson(CacheKeys.pinnedLocationFor(userId), saved.toJson());
+        if (!ref.mounted) return true;
         if (saved.ownerRole == AppRole.verifiedRecipient) {
-          await loadVerifiedRecipients();
+          await loadVerifiedRecipients(silent: true);
         }
         return true;
       },

@@ -17,6 +17,7 @@ abstract final class PermissionPolicy {
       Permission.exportCsrReport,
       Permission.manageDistribution,
       Permission.reviewKyc,
+      Permission.manageUserRoles,
     },
   };
 
@@ -33,10 +34,6 @@ abstract final class PermissionPolicy {
     },
     AppRole.volunteer: {Permission.manageDistribution},
   };
-
-  static Set<Permission> defaultsForRole(AppRole role) {
-    return Set.unmodifiable(_roleDefaults[role] ?? const <Permission>{});
-  }
 
   static Set<Permission> resolve({
     required AppRole role,

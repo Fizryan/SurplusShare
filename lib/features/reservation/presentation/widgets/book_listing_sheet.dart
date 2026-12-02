@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:surplus_share/app/router/router_extensions.dart';
 import 'package:surplus_share/core/auth/provider/auth_provider.dart';
 import 'package:surplus_share/core/permission/app_role.dart';
 import 'package:surplus_share/core/shared/widgets/app_bottom_sheet_scaffold.dart';
@@ -12,15 +13,15 @@ import 'package:surplus_share/core/theme/app_tokens.dart';
 import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
 import 'package:surplus_share/features/auth/presentation/widgets/auth_submit_button.dart';
 import 'package:surplus_share/features/kyc/presentation/provider/kyc_provider.dart';
+import 'package:surplus_share/features/listing/domain/models/create_listing_input.dart';
 import 'package:surplus_share/features/listing/domain/models/listing_channel.dart';
 import 'package:surplus_share/features/listing/domain/models/surplus_listing.dart';
-import 'package:surplus_share/features/reservation/domain/models/reservation_status.dart';
 import 'package:surplus_share/features/reservation/presentation/helpers/reservation_action_helper.dart';
 import 'package:surplus_share/features/reservation/presentation/provider/reservation_provider.dart';
 
 /// Compact bottom sheet allowing recipients to claim multiple donation
 /// portions (bounded by daily quota) and consumers to pick discount quantity
-/// and payment method.
+/// before proceeding to Xendit hosted checkout.
 class BookListingSheet extends ConsumerStatefulWidget {
   const new({required this.listing, super.key});
 
@@ -34,7 +35,6 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
   static const int _maxDiscountPerOrder = 10;
 
   int _quantity = 1;
-  PaymentMethod _paymentMethod = PaymentMethod.qris;
 
   int _resolveMaxQuantity({
     required bool isDonation,
@@ -57,11 +57,10 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
       ref,
       widget.listing,
       quantity: clampedQty,
-      paymentMethod: _paymentMethod,
     );
     if (!mounted) return;
     if (ok) {
-      Navigator.of(context).pop(true);
+      context.safePop(true);
     }
   }
 
@@ -71,7 +70,7 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
     final colorScheme = theme.colorScheme;
     final textTheme = theme.textTheme;
     final isDonation = widget.listing.channel == ListingChannel.donation;
-    final role = ref.watch(currentClaimsProvider)?.role;
+    final role = ref.watch(currentClaimsProvider.select((c) => c?.role));
     final isAdmin = role == AppRole.admin;
     final dailyQuota = ref.watch(dailyQuotaProvider);
     final isBusy = ref.watch(
@@ -85,6 +84,8 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
     );
     final effectiveQty = maxQty == 0 ? 0 : _quantity.clamp(1, maxQty);
     final totalPrice = effectiveQty * widget.listing.discountedPrice;
+    final belowMinPayment =
+        !isDonation && totalPrice < CreateListingInput.minDiscountedPrice;
     final totalSavings = isDonation
         ? 0
         : math.max(
@@ -248,33 +249,6 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
             ],
             if (!isDonation) ...[
               const SizedBox(height: AppSpacing.md),
-              Text(
-                'Metode Pembayaran',
-                style: textTheme.labelLarge?.copyWith(
-                  color: colorScheme.onSurface,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              SegmentedButton<PaymentMethod>(
-                segments: const [
-                  ButtonSegment(
-                    value: PaymentMethod.qris,
-                    label: Text('QRIS'),
-                    icon: Icon(Icons.qr_code_2_rounded, size: 18),
-                  ),
-                  ButtonSegment(
-                    value: PaymentMethod.eWallet,
-                    label: Text('E-Wallet'),
-                    icon: Icon(Icons.account_balance_wallet_outlined, size: 18),
-                  ),
-                ],
-                selected: {_paymentMethod},
-                onSelectionChanged: isBusy
-                    ? null
-                    : (s) => setState(() => _paymentMethod = s.first),
-              ),
-              const SizedBox(height: AppSpacing.md),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -292,6 +266,14 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                'Metode pembayaran dipilih langsung di halaman pembayaran '
+                'Xendit.',
+                style: textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
               ),
               if (totalSavings > 0) ...[
                 const SizedBox(height: 2),
@@ -314,6 +296,18 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
                   ],
                 ),
               ],
+              if (belowMinPayment) ...[
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  'Total pembayaran minimal Rp 2.000 untuk diproses oleh '
+                  'payment gateway. Tambah jumlah porsi.',
+                  key: const Key('book_below_min_payment_warning'),
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ],
             const SizedBox(height: AppSpacing.lg),
             AuthSubmitButton(
@@ -323,7 +317,7 @@ class _BookListingSheetState extends ConsumerState<BookListingSheet> {
                   : 'Pesan $effectiveQty Porsi • '
                         '${AppFormatters.formatRupiah(totalPrice)}',
               isLoading: isBusy,
-              onPressed: () => _submit(maxQty),
+              onPressed: belowMinPayment ? null : () => _submit(maxQty),
             ),
           ],
         ],

@@ -6,9 +6,11 @@ import 'package:surplus_share/core/permission/permission_provider.dart';
 import 'package:surplus_share/core/time/clock_provider.dart';
 import 'package:surplus_share/core/utils/formatters/app_formatters.dart';
 import 'package:surplus_share/core/utils/pdf_file_storage_service.dart';
+import 'package:surplus_share/features/distribution/domain/models/distribution_task.dart';
 import 'package:surplus_share/features/distribution/presentation/provider/distribution_provider.dart';
 import 'package:surplus_share/features/impact/data/csr_pdf_report_generator.dart';
 import 'package:surplus_share/features/impact/data/csr_report_repository.dart';
+import 'package:surplus_share/features/impact/data/remote_leaderboard_repository.dart';
 import 'package:surplus_share/features/impact/data/volunteer_certificate_pdf_generator.dart';
 import 'package:surplus_share/features/impact/domain/models/csr_report_data.dart';
 import 'package:surplus_share/features/impact/domain/models/impact_failure.dart';
@@ -97,10 +99,28 @@ final pdfFileOpenerProvider = Provider<PdfFileOpener>((ref) {
   return PdfFileStorageService.openPdfFile;
 });
 
-Map<String, FoodCategory> _listingCategories(Ref ref) {
-  final listings = ref.watch(
-    listingNotifierProvider.select((state) => state.items),
-  );
+final leaderboardRepositoryProvider = Provider<RemoteLeaderboardRepository?>((
+  ref,
+) {
+  final config = ref.watch(apiConfigProvider);
+  if (config.isDemoMode) return null;
+  return RemoteLeaderboardRepository(dio: ref.watch(authenticatedDioProvider));
+});
+
+final remoteLeaderboardProvider = FutureProvider<LeaderboardSnapshot?>((
+  ref,
+) async {
+  final userId = ref.watch(currentUserIdProvider);
+  if (userId == null) return null;
+  final repo = ref.watch(leaderboardRepositoryProvider);
+  if (repo == null) return null;
+  return await repo.fetchAll();
+});
+
+Map<String, FoodCategory> _listingCategories(Ref ref, {bool watch = true}) {
+  final listings = watch
+      ? ref.watch(listingNotifierProvider.select((state) => state.items))
+      : ref.read(listingNotifierProvider).items;
   return {
     for (final item in listings)
       if (item.foodSafety != null) item.id: item.foodSafety!.category,
@@ -139,7 +159,7 @@ partnerImpactSummaryProvider = Provider.autoDispose
       }
 
       final reservations = ref.watch(
-        reservationNotifierProvider.select((state) => state.items),
+        reservationNotifierProvider.select((state) => state.partnerItems),
       );
       final receipts = [
         for (final r in reservations)
@@ -210,22 +230,96 @@ class CsrReportNotifier extends Notifier<CsrReportState> {
     try {
       final startUtc = periodStart.toUtc();
       final endUtc = periodEnd.toUtc();
+      final receiptById = <String, HandoverReceipt>{};
       final reservations = ref.read(reservationNotifierProvider).items;
-      final receipts = <HandoverReceipt>[
-        for (final r in reservations)
-          if (r.receipt != null &&
-              r.partnerId == partnerId &&
-              !r.receipt!.handedOverAt.toUtc().isBefore(startUtc) &&
-              !r.receipt!.handedOverAt.toUtc().isAfter(endUtc))
-            r.receipt!,
-      ];
+      for (final r in reservations) {
+        final rec = r.receipt;
+        if (rec != null &&
+            r.partnerId == partnerId &&
+            !rec.handedOverAt.toUtc().isBefore(startUtc) &&
+            !rec.handedOverAt.toUtc().isAfter(endUtc)) {
+          receiptById[rec.receiptId] = rec;
+        }
+      }
+
+      var serverCompletedDistributions = 0;
+      int? serverDonatedItems;
+      var isServerSynced = false;
+
+      final remoteCsrRepo = ref.read(csrReportRepositoryProvider);
+      if (remoteCsrRepo != null) {
+        final reservationRepo = ref.read(reservationRepositoryProvider);
+        final (remoteReportRes, remoteReceiptsRes) = await (
+          remoteCsrRepo.getReport(from: periodStart, to: periodEnd),
+          reservationRepo.getPartnerReceipts(),
+        ).wait;
+        if (!ref.mounted) return null;
+
+        remoteReportRes.fold((_) {}, (backendSummary) {
+          isServerSynced = true;
+          serverDonatedItems = backendSummary.donatedItems;
+          serverCompletedDistributions = backendSummary.completedDistributions;
+        });
+
+        remoteReceiptsRes.fold((_) {}, (remoteReceipts) {
+          isServerSynced = true;
+          for (final rec in remoteReceipts) {
+            final handedAt = rec.handedOverAt.toUtc();
+            if (!handedAt.isBefore(startUtc) && !handedAt.isAfter(endUtc)) {
+              receiptById[rec.receiptId] = rec;
+            }
+          }
+        });
+      }
+
+      final receipts = receiptById.values.toList()
+        ..sort((a, b) => b.handedOverAt.compareTo(a.handedOverAt));
+      final categoryByListingId = _listingCategories(ref, watch: false);
 
       final summary = ImpactCalculator.computeSummary(
         receipts: receipts,
-        categoryByListingId: _listingCategories(ref),
+        categoryByListingId: categoryByListingId,
         periodStart: periodStart,
         periodEnd: periodEnd,
       );
+
+      final categoryPortions = <FoodCategory, int>{};
+      final categoryKg = <FoodCategory, double>{};
+      for (final rec in receipts) {
+        final category =
+            categoryByListingId[rec.listingId] ?? FoodCategory.readyToEat;
+        categoryPortions[category] =
+            (categoryPortions[category] ?? 0) + rec.quantity;
+        final addedKg =
+            rec.quantity * ImpactCalculator.weightPerPortionKg(category);
+        categoryKg[category] = (categoryKg[category] ?? 0) + addedKg;
+      }
+      final categoryBreakdowns = [
+        for (final entry in categoryPortions.entries)
+          CsrCategoryBreakdown(
+            category: entry.key,
+            portions: entry.value,
+            foodSavedKg: ((categoryKg[entry.key] ?? 0) * 100).round() / 100,
+          ),
+      ]..sort((a, b) => b.portions.compareTo(a.portions));
+
+      final localDeliveredDistributions = ref
+          .read(distributionNotifierProvider)
+          .tasks
+          .where((t) {
+            if (t.partnerId != partnerId ||
+                t.status != DistributionStatus.delivered) {
+              return false;
+            }
+            final refTime = (t.deliveredAt ?? t.createdAt).toUtc();
+            return !refTime.isBefore(startUtc) && !refTime.isAfter(endUtc);
+          })
+          .length;
+      final completedDistributions =
+          serverCompletedDistributions > localDeliveredDistributions
+          ? serverCompletedDistributions
+          : localDeliveredDistributions;
+
       final reportData = CsrReportData(
         reportId: 'CSR-${_uuid.v4().substring(0, 8).toUpperCase()}',
         organizationName: organizationName.trim(),
@@ -235,31 +329,18 @@ class CsrReportNotifier extends Notifier<CsrReportState> {
         generatedAt: ref.read(clockProvider)().toUtc(),
         summary: summary,
         receipts: List<HandoverReceipt>.unmodifiable(receipts),
+        completedDistributions: completedDistributions,
+        serverDonatedItems: serverDonatedItems,
+        categoryBreakdowns: List<CsrCategoryBreakdown>.unmodifiable(
+          categoryBreakdowns,
+        ),
+        isServerSynced: isServerSynced,
       );
 
-      final remoteCsrRepo = ref.read(csrReportRepositoryProvider);
-      final Uint8List bytes;
-      if (remoteCsrRepo != null) {
-        final remotePdf = await remoteCsrRepo.exportReportPdf(
-          from: periodStart,
-          to: periodEnd,
-        );
-        final remoteBytes = remotePdf.fold<Uint8List?>((err) {
-          if (ref.mounted) {
-            state = state.copyWith(
-              isGenerating: false,
-              failure: ImpactExportFailure(err),
-            );
-          }
-          return null;
-        }, (pdfBytes) => pdfBytes);
-        if (remoteBytes == null) return null;
-        bytes = remoteBytes;
-      } else {
-        bytes = await ref
-            .read(csrReportGeneratorProvider)
-            .generatePdf(reportData);
-      }
+      final bytes = await ref
+          .read(csrReportGeneratorProvider)
+          .generatePdf(reportData);
+      if (!ref.mounted) return bytes;
       String? savedPath;
       try {
         savedPath = await ref.read(pdfFileSaverProvider)(
@@ -431,6 +512,7 @@ class VolunteerCertificateNotifier extends Notifier<VolunteerCertificateState> {
       final bytes = await ref
           .read(volunteerCertificateGeneratorProvider)
           .generatePdf(entry: entry, periodLabel: monthTag, issuedAt: now);
+      if (!ref.mounted) return bytes;
       String? savedPath;
       try {
         savedPath = await ref.read(pdfFileSaverProvider)(
